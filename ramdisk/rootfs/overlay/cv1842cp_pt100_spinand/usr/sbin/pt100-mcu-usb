@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}:${2:-}" in
+    host-power:0|host-power:1) offset=2; attribute=usb_host_power ;;
+    device-enable:0|device-enable:1) offset=5; attribute=usb_device_enable ;;
+    *) echo "Usage: $0 {host-power|device-enable} {0|1}" >&2; exit 2 ;;
+esac
+
+value=$2
+sysfs=${PT100_SYSFS_ROOT:-/sys}
+address=${PT100_MCU_ADDR:-0x1c}
+case "$address" in
+    0x1c|0x1C|28) address=0x1c ;;
+    *) echo "Unsupported PT100 MCU address: $address" >&2; exit 2 ;;
+esac
+device=$sysfs/bus/i2c/devices/0-001c
+
+if [ -f "$device/$attribute" ]; then
+    echo "$value" > "$device/$attribute"
+    [ "$(cat "$device/$attribute")" = "$value" ]
+    exit
+fi
+
+for chip in "$sysfs"/class/gpio/gpiochip*; do
+    [ -f "$chip/label" ] || continue
+    [ "$(cat "$chip/label")" = pt100-mcu ] || continue
+    base=$(cat "$chip/base")
+    gpio=$((base + offset))
+    line=$sysfs/class/gpio/gpio$gpio
+    if [ ! -d "$line" ]; then
+        echo "$gpio" > "$sysfs/class/gpio/export" || [ -d "$line" ]
+    fi
+    if [ -f "$line/direction" ]; then
+        if [ "$value" = 1 ]; then direction=high; else direction=low; fi
+        echo "$direction" > "$line/direction"
+    else
+        echo "$value" > "$line/value"
+    fi
+    [ "$(cat "$line/value")" = "$value" ]
+    exit
+done
+
+if [ -L "$device/driver" ]; then
+    echo "MCU is bound, but no supported USB control interface is available" >&2
+    exit 1
+fi
+
+i2cset -y 0 "$address" "$offset" "$value"
+readback=$(i2cget -y 0 "$address" "$offset")
+[ "$((readback))" -eq "$value" ]

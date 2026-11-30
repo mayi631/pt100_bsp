@@ -23,7 +23,7 @@ int cvi_board_init(void)
         mmio_write_32(0x03009070, 0x606);
 
         /* AI_LED default choice */
-        PINMUX_CONFIG(PAD_ETH_RXP, PWM_15);
+        PINMUX_CONFIG(PAD_ETH_RXP, XGPIOB_27);
         /* CAM_LED */
         PINMUX_CONFIG(PWR_GPIO0, PWR_GPIO_0);
 
@@ -35,7 +35,7 @@ int cvi_board_init(void)
         PINMUX_CONFIG(IIC0_SCL, CV_SCL0__CR_4WTDI);
         PINMUX_CONFIG(IIC0_SDA, CV_SDA0__CR_4WTDO);
         PINMUX_CONFIG(SD0_PWR_EN, XGPIOA_14);           /* INT */
-        PINMUX_CONFIG(AUX0, XGPIOA_30);                 /* RST */
+        PINMUX_CONFIG(AUX0, XGPIOA_30);
         /* change debug i2c to i2c4, so can use i2c0 */
         mmio_write_32(0x030000b4, 0x84);
 
@@ -50,6 +50,17 @@ int cvi_board_init(void)
 
         /* panel */
         PINMUX_CONFIG(SPK_EN, XGPIOA_15); // LCD_RST
+
+        mmio_write_32(0x03020000, mmio_read_32(0x03020000) & ~(1U << 30));
+        mmio_write_32(0x03020004, (mmio_read_32(0x03020004) | (1U << 30)) & ~(1U << 19));
+        mmio_write_32(0x03021000, mmio_read_32(0x03021000) & ~(1U << 27));
+        mmio_write_32(0x03021004, mmio_read_32(0x03021004) | (1U << 27));
+        mmio_write_32(0x05021000, mmio_read_32(0x05021000) & ~(1U << 8));
+        mmio_write_32(0x05021004, mmio_read_32(0x05021004) | (1U << 8));
+        PINMUX_CONFIG(PWR_BUTTON1, PWR_GPIO_8);
+        PINMUX_CONFIG(JTAG_CPU_TMS, XGPIOA_19);
+        PINMUX_CONFIG(SD1_CLK, SPI2_SCK);
+        PINMUX_CONFIG(SD1_CMD, SPI2_SDO);
 
         return 0;
 }

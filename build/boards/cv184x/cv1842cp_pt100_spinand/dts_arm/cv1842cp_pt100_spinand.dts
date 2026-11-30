@@ -184,10 +184,17 @@
 	scl-gpios = <&porta 28 GPIO_ACTIVE_HIGH>;
 	sda-gpios = <&porta 29 GPIO_ACTIVE_HIGH>;
 
+	pt100_mcu: gpio@1c {
+		compatible = "pt100,ciu32f003-gpio";
+		reg = <0x1c>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
 	hynitron@5A {
 		compatible = "hyn,226se";
 		reg = <0x5A>;
-		reset-gpio = <&porta 30 GPIO_ACTIVE_LOW>;
+		reset-gpio = <&pt100_mcu 6 GPIO_ACTIVE_LOW>;
 		irq-gpio = <&porta 14 GPIO_ACTIVE_LOW>;
 		max-touch-number = <5>;
 		display-coords = <0 0 480 640>;
@@ -205,6 +212,31 @@
 
 &dac {
 	/delete-property/ mute-gpio-r;
+};
+
+&porta {
+	#interrupt-cells = <2>;
+	#address-cells = <0>;
+};
+
+&spi2 {
+	status = "okay";
+	/delete-node/ spidev@0;
+	printhead@0 {
+		compatible = "pt100,q576";
+		reg = <0>;
+		spi-max-frequency = <25000000>;
+		spi-cpha;
+		latch-gpios = <&porta 30 GPIO_ACTIVE_HIGH>;
+		en1-gpios = <&porte 8 GPIO_ACTIVE_HIGH>;
+		en2-gpios = <&portb 27 GPIO_ACTIVE_HIGH>;
+		tco-gpios = <&porta 19 GPIO_ACTIVE_HIGH>;
+		hv-gpios = <&pt100_mcu 3 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&mipi_tx {
+	/delete-property/ power-ct-gpio;
 };
 
 &{/sound_dac} {

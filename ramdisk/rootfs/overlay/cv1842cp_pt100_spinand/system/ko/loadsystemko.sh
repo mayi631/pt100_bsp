@@ -9,6 +9,8 @@ modules_seq="
 /system/ko/cv184x_base.ko
 /system/ko/cv184x_tde.ko
 /system/ko/cvi_ipcm.ko
+/system/ko/pt100_mcu.ko
+/system/ko/pt100_head.ko
 /system/ko/hyn_ts.ko
 /system/ko/bmtpu.ko
 "

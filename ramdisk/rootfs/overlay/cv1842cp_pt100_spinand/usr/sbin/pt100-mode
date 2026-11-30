@@ -72,7 +72,7 @@ apply_mode() {
       usb|off)
         stop_wifi
         /etc/pt100-usb-role device || return 1
-        i2cset -y 0 "${PT100_MCU_ADDR:-0x1c}" 0x05 1 || return 1
+        /usr/sbin/pt100-mcu-usb device-enable 1 || return 1
         if [ "$1" = off ]; then stop_adb; return; fi
         if [ -L "$gadget/configs/c.1/ffs.adb" ] && [ -n "$(cat "$gadget/UDC")" ] && pidof adbd >/dev/null; then return 0; fi
         stop_adb && /etc/run_usb.sh probe adb && /etc/run_usb.sh start &&

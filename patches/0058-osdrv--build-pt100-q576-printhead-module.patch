@@ -1,0 +1,1240 @@
+From: mayi <3363523343@qq.com>
+Date: Sat, 28 Nov 2026 11:31:09 +0800
+Subject: [PATCH] printhead: add PT100 Q576 and shared MCU GPIO modules
+
+Keep the complete module sources and build integration in osdrv.
+Build and install both modules with MAKE_KO for the PT100 board only.
+Share MCU GPIO access with touch reset and USB role control.
+
+diff --git a/Makefile b/Makefile
+index f4d2565e7c271609a4bb2e4abd5f5eecd1c4cb96..f1b3cff46bcb36dbc00b95670ee9e7d47d96e291 100644
+--- a/Makefile
++++ b/Makefile
+@@ -61,6 +61,10 @@ endif
+ 
+ OTHERS :=
+ 
++ifeq ($(CONFIG_CV1842CP_PT100_SPINAND), y)
++KO_LIST += pt100_head
++endif
++
+ ifeq (, ${CONFIG_NO_TP})
+ KO_LIST += tp
+ OTHERS += cp_ext_tp
+@@ -98,6 +102,9 @@ sys: osal base
+ ipcm:
+ 	@$(call MAKE_KO, ${INTERDRV_PATH}/${@})
+ 
++pt100_head: prepare
++	@$(call MAKE_KO, ${INTERDRV_PATH}/${@})
++
+ cif: base
+ 	@$(call MAKE_KO, ${INTERDRV_PATH}/${@})
+ 
+diff --git a/interdrv/pt100_head/Makefile b/interdrv/pt100_head/Makefile
+new file mode 100644
+index 0000000000000000000000000000000000000000..48b103d2d8ff0af9dd4c976cc8530f8140fda662
+--- /dev/null
++++ b/interdrv/pt100_head/Makefile
+@@ -0,0 +1,13 @@
++obj-m += pt100_head.o
++obj-m += pt100_mcu.o
++ccflags-y += -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare
++ccflags-y += -I$(srctree)/drivers/spi
++pt100_head-y := pt100_head_driver.o pt100_head_spi.o q576_protocol.o
++pt100_mcu-y := pt100_mcu_gpio.o
++
++.PHONY: all clean
++all:
++	$(MAKE) -C $(KERNEL_DIR) M=$(CURDIR) modules
++
++clean:
++	$(MAKE) -C $(KERNEL_DIR) M=$(CURDIR) clean
+diff --git a/interdrv/pt100_head/include/pt100_head_ioctl.h b/interdrv/pt100_head/include/pt100_head_ioctl.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb474df3d1a82b49897faa9778a2596ac028c909
+--- /dev/null
++++ b/interdrv/pt100_head/include/pt100_head_ioctl.h
+@@ -0,0 +1,62 @@
++#ifndef PT100_HEAD_IOCTL_H
++#define PT100_HEAD_IOCTL_H
++
++#include <linux/ioctl.h>
++#include <linux/types.h>
++
++#define PT100_HEAD_ABI 1U
++#define PT100_HEAD_COLORS 3U
++#define PT100_HEAD_NOZZLES 192U
++#define PT100_HEAD_FRAME_BYTES 5U
++#define PT100_HEAD_FRAMES 32U
++#define PT100_HEAD_VERIFY_SUPPLY (1U << 0)
++#define PT100_HEAD_VERIFY_TIMING (1U << 1)
++#define PT100_HEAD_WAVEFORM_ONLY (1U << 2)
++#define PT100_HEAD_FAULT_IO (1U << 0)
++#define PT100_HEAD_FAULT_TEMPERATURE (1U << 1)
++#define PT100_HEAD_FAULT_PULSE (1U << 2)
++#define PT100_HEAD_FAULT_TIMEOUT (1U << 3)
++
++struct pt100_head_profile {
++    __u32 abi;
++    __u32 spi_hz;
++    __u32 pulse_ns;
++    __u32 supply_mv;
++    __u32 verification;
++    __u32 reserved[3];
++};
++
++struct pt100_head_column {
++    __u8 dots[PT100_HEAD_COLORS][PT100_HEAD_NOZZLES / 8];
++    __u32 reverse;
++    __u32 reserved;
++};
++
++struct pt100_head_status {
++    __u32 abi;
++    __u32 powered;
++    __u32 faults;
++    __s32 last_error;
++    __s32 cleanup_error;
++    __s32 temperature_mc;
++    __u32 tco_hz;
++    __u32 pulse_max_ns;
++    __u32 columns;
++    __u32 frames;
++    __u32 pulses;
++    __u32 qualified;
++    __u32 mcu_address;
++    __u32 temperature_valid;
++    __u32 reserved[2];
++};
++
++#define PT100_HEAD_IOC_PROFILE _IOW('Q', 0x01, struct pt100_head_profile)
++#define PT100_HEAD_IOC_QUALIFY _IO('Q', 0x02)
++#define PT100_HEAD_IOC_POWER_ON _IO('Q', 0x03)
++#define PT100_HEAD_IOC_STOP _IO('Q', 0x04)
++#define PT100_HEAD_IOC_COLUMN _IOW('Q', 0x05, struct pt100_head_column)
++#define PT100_HEAD_IOC_STATUS _IOR('Q', 0x06, struct pt100_head_status)
++#define PT100_HEAD_IOC_RESET _IO('Q', 0x07)
++#define PT100_HEAD_IOC_TEST_COLUMN _IOW('Q', 0x08, struct pt100_head_column)
++
++#endif
+diff --git a/interdrv/pt100_head/include/pt100_head_spi.h b/interdrv/pt100_head/include/pt100_head_spi.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e666b974226b8fc0002b5f030b5ec93244b1143
+--- /dev/null
++++ b/interdrv/pt100_head/include/pt100_head_spi.h
+@@ -0,0 +1,18 @@
++#ifndef PT100_HEAD_SPI_H
++#define PT100_HEAD_SPI_H
++
++#include <linux/spi/spi.h>
++
++struct dw_spi;
++
++struct pt100_head_spi {
++    struct spi_device *spi;
++    struct dw_spi *controller;
++};
++
++int pt100_head_spi_init(struct pt100_head_spi *bus, struct spi_device *spi);
++int pt100_head_spi_begin(struct pt100_head_spi *bus);
++int pt100_head_spi_write(struct pt100_head_spi *bus, const u8 *frame);
++void pt100_head_spi_end(struct pt100_head_spi *bus);
++
++#endif
+diff --git a/interdrv/pt100_head/include/pt100_head_timing.h b/interdrv/pt100_head/include/pt100_head_timing.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..74d14386f3b273edc6e8910e03519d9ce4b442f9
+--- /dev/null
++++ b/interdrv/pt100_head/include/pt100_head_timing.h
+@@ -0,0 +1,57 @@
++#ifndef PT100_HEAD_TIMING_H
++#define PT100_HEAD_TIMING_H
++
++#include <linux/types.h>
++#include "pt100_head_ioctl.h"
++#ifdef __KERNEL__
++#include <linux/math64.h>
++#endif
++
++#define PT100_HEAD_WAVEFORM_PULSE_NS 3000U
++#define PT100_HEAD_INK_PULSE_MAX_NS 2000U
++#define PT100_HEAD_INK_ENVELOPE_NS 3000U
++#define PT100_HEAD_WAVEFORM_ENVELOPE_NS 6000U
++
++static inline int pt100_head_profile_valid(const struct pt100_head_profile *profile)
++{
++    __u32 pulse_limit = profile->verification == PT100_HEAD_WAVEFORM_ONLY ?
++                       PT100_HEAD_WAVEFORM_PULSE_NS : PT100_HEAD_INK_PULSE_MAX_NS;
++    unsigned int index;
++
++    if (profile->abi != PT100_HEAD_ABI || profile->spi_hz < 1000000 ||
++        profile->spi_hz > 25000000 || profile->pulse_ns < 500 ||
++        profile->pulse_ns > pulse_limit || profile->supply_mv < 10000 ||
++        profile->supply_mv > 14000 ||
++        (profile->verification != PT100_HEAD_WAVEFORM_ONLY &&
++         (profile->verification & ~(PT100_HEAD_VERIFY_SUPPLY | PT100_HEAD_VERIFY_TIMING))))
++        return 0;
++    for (index = 0; index < 3; ++index)
++        if (profile->reserved[index])
++            return 0;
++    return 1;
++}
++
++static inline int pt100_head_profile_can_power(const struct pt100_head_profile *profile)
++{
++    return pt100_head_profile_valid(profile) &&
++           profile->verification == (PT100_HEAD_VERIFY_SUPPLY | PT100_HEAD_VERIFY_TIMING);
++}
++
++static inline __u32 pt100_head_envelope_limit(const struct pt100_head_profile *profile)
++{
++    return profile->verification == PT100_HEAD_WAVEFORM_ONLY ?
++           PT100_HEAD_WAVEFORM_ENVELOPE_NS : PT100_HEAD_INK_ENVELOPE_NS;
++}
++
++static inline __u32 pt100_head_ns_to_ticks(__u32 rate, __u32 nanoseconds)
++{
++    __u64 scaled = (__u64)rate * nanoseconds + 999999999ULL;
++
++#ifdef __KERNEL__
++    return div_u64(scaled, 1000000000U);
++#else
++    return scaled / 1000000000U;
++#endif
++}
++
++#endif
+diff --git a/interdrv/pt100_head/include/q576_protocol.h b/interdrv/pt100_head/include/q576_protocol.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ac0de939c62d7db3b58ad1e82421621fb331b41
+--- /dev/null
++++ b/interdrv/pt100_head/include/q576_protocol.h
+@@ -0,0 +1,9 @@
++#ifndef Q576_PROTOCOL_H
++#define Q576_PROTOCOL_H
++
++#include "pt100_head_ioctl.h"
++
++int q576_build_frames(const struct pt100_head_column *column,
++                     __u8 frames[PT100_HEAD_FRAMES][PT100_HEAD_FRAME_BYTES]);
++
++#endif
+diff --git a/interdrv/pt100_head/pt100_head_driver.c b/interdrv/pt100_head/pt100_head_driver.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd23413e2881a
+--- /dev/null
++++ b/interdrv/pt100_head/pt100_head_driver.c
+@@ -0,0 +1,687 @@
++#include <linux/capability.h>
++#include <linux/delay.h>
++#include <linux/fs.h>
++#include <linux/gpio/consumer.h>
++#include <linux/gpio/driver.h>
++#include <linux/i2c.h>
++#include <linux/interrupt.h>
++#include <linux/ktime.h>
++#include <linux/kref.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/slab.h>
++#include <linux/spi/spi.h>
++#include <linux/uaccess.h>
++#include <linux/workqueue.h>
++#include <asm/arch_timer.h>
++
++#include "include/q576_protocol.h"
++#include "include/pt100_head_spi.h"
++#include "include/pt100_head_timing.h"
++
++#define HEAD_LEASE_MS 2000
++#define HEAD_LATCH_NS 100
++#define HEAD_SEQUENCE_MAX_NS 5000000
++
++static bool diagnostic_ignore_temperature;
++module_param(diagnostic_ignore_temperature, bool, 0400);
++MODULE_PARM_DESC(diagnostic_ignore_temperature,
++                 "Diagnostic only: report temperature without blocking HV or columns; default false");
++
++struct pt100_head {
++    struct spi_device *spi;
++    struct gpio_desc *hv;
++    struct gpio_desc *latch;
++    struct gpio_chip *latch_chip;
++    unsigned long latch_mask;
++    struct gpio_desc *en1;
++    struct gpio_chip *en1_chip;
++    unsigned long en1_mask;
++    struct pt100_head_spi bus;
++    u32 counter_hz;
++    u32 pulse_ticks;
++    u32 latch_ticks;
++    u32 sequence_ticks;
++    struct gpio_desc *en2;
++    struct gpio_desc *tco;
++    struct miscdevice misc;
++    struct kref references;
++    struct mutex lock;
++    struct delayed_work monitor;
++    struct pt100_head_profile profile;
++    struct pt100_head_status status;
++    atomic_t edges;
++    atomic64_t last_edge;
++    u64 sample_ns;
++    u64 last_column_ns;
++    u32 sample_edges;
++    unsigned long lease;
++    bool opened;
++    bool removing;
++    bool profile_set;
++    int tco_irq;
++    u32 bus_max_hz;
++};
++
++static void head_free(struct kref *references)
++{
++    kfree(container_of(references, struct pt100_head, references));
++}
++
++static void head_drop_reference(void *data)
++{
++    struct pt100_head *head = data;
++
++    kref_put(&head->references, head_free);
++}
++
++static irqreturn_t head_tco_irq(int irq, void *data)
++{
++    struct pt100_head *head = data;
++
++    atomic_inc(&head->edges);
++    atomic64_set(&head->last_edge, ktime_get_mono_fast_ns());
++    return IRQ_HANDLED;
++}
++
++static int head_hv_off(struct pt100_head *head)
++{
++    int result;
++
++    gpiod_set_value(head->en1, 0);
++    gpiod_set_value(head->en2, 0);
++    gpiod_set_value_cansleep(head->hv, 0);
++    result = gpiod_get_value_cansleep(head->hv);
++    if (result > 0)
++        result = -EIO;
++    head->status.cleanup_error = result;
++    if (!result)
++        head->status.powered = 0;
++    else
++        head->status.faults |= PT100_HEAD_FAULT_IO;
++    if (result)
++        head->status.powered = 2;
++    return result;
++}
++
++static int head_fault(struct pt100_head *head, u32 fault, int error)
++{
++    head->status.faults |= fault;
++    head->status.last_error = error;
++    head->status.qualified = 0;
++    head_hv_off(head);
++    return error;
++}
++
++static int head_temperature(struct pt100_head *head)
++{
++    u64 last_edge = atomic64_read(&head->last_edge);
++    u32 count = (u32)atomic_read(&head->edges);
++    u64 instant = ktime_get_mono_fast_ns();
++    u64 elapsed = instant - head->sample_ns;
++    u32 delta = count - head->sample_edges;
++
++    if (elapsed >= 40000000ULL) {
++        head->status.tco_hz = div64_u64((u64)delta * NSEC_PER_SEC, elapsed);
++        head->status.temperature_mc = div_s64(
++            (17659830LL - (s64)head->status.tco_hz * 1000) * 100, 4855);
++        head->sample_ns = instant;
++        head->sample_edges = count;
++    }
++    if (!last_edge || instant - last_edge > 20000000ULL ||
++        head->status.tco_hz < 10000 || head->status.tco_hz > 20000) {
++        head->status.temperature_valid = 0;
++        return -ENODATA;
++    }
++    head->status.temperature_valid = 1;
++    if (head->status.temperature_mc >= 60000)
++        return -EOVERFLOW;
++    return 0;
++}
++
++static int head_temperature_check(struct pt100_head *head)
++{
++    int result = head_temperature(head);
++
++    return diagnostic_ignore_temperature ? 0 : result;
++}
++
++static void head_monitor(struct work_struct *work)
++{
++    struct pt100_head *head = container_of(to_delayed_work(work), struct pt100_head, monitor);
++
++    mutex_lock(&head->lock);
++    if (!head->removing) {
++        if (head->status.powered) {
++            int result = head_temperature_check(head);
++
++            if (time_after_eq(jiffies, head->lease))
++                head_fault(head, PT100_HEAD_FAULT_TIMEOUT, -ETIMEDOUT);
++            else if (result)
++                head_fault(head, PT100_HEAD_FAULT_TEMPERATURE, result);
++        } else if (head->status.cleanup_error) {
++            head_hv_off(head);
++        }
++        schedule_delayed_work(&head->monitor, msecs_to_jiffies(50));
++    }
++    mutex_unlock(&head->lock);
++}
++
++static void head_wait_until(u64 started, u32 ticks)
++{
++    while (arch_timer_read_counter() - started < ticks)
++        cpu_relax();
++}
++
++static void head_wait_ticks(u32 ticks)
++{
++    head_wait_until(arch_timer_read_counter(), ticks);
++}
++
++static int head_counter_init(struct pt100_head *head)
++{
++    u64 started, counter, elapsed, ticks, expected;
++    u64 tolerance;
++
++    head->counter_hz = arch_timer_get_cntfrq();
++    if (head->counter_hz < 10000000 || head->counter_hz > 100000000)
++        return -EOPNOTSUPP;
++    started = ktime_get_ns();
++    counter = arch_timer_read_counter();
++    usleep_range(1000, 2000);
++    ticks = arch_timer_read_counter() - counter;
++    elapsed = ktime_get_ns() - started;
++    expected = div_u64(elapsed * head->counter_hz, NSEC_PER_SEC);
++    tolerance = div_u64(expected, 10);
++    if (!expected || ticks < expected - tolerance || ticks > expected + tolerance)
++        return -EIO;
++    head->latch_ticks = pt100_head_ns_to_ticks(head->counter_hz, HEAD_LATCH_NS);
++    head->sequence_ticks = pt100_head_ns_to_ticks(head->counter_hz, HEAD_SEQUENCE_MAX_NS);
++    return 0;
++}
++
++static int head_latch(struct pt100_head *head)
++{
++    struct gpio_chip *chip = head->latch_chip;
++    unsigned long irq_flags;
++    int result = 0;
++
++    spin_lock_irqsave(&chip->bgpio_lock, irq_flags);
++    chip->bgpio_data &= ~head->latch_mask;
++    writel(chip->bgpio_data, chip->reg_set);
++    if (readl(chip->reg_set) & head->latch_mask)
++        result = -EIO;
++    head_wait_ticks(head->latch_ticks);
++    chip->bgpio_data |= head->latch_mask;
++    writel(chip->bgpio_data, chip->reg_set);
++    if (!(readl(chip->reg_set) & head->latch_mask))
++        result = -EIO;
++    head_wait_ticks(head->latch_ticks);
++    spin_unlock_irqrestore(&chip->bgpio_lock, irq_flags);
++    return result;
++}
++
++static int head_pulse(struct pt100_head *head)
++{
++    unsigned long irq_flags;
++    u64 started, pulse_started, elapsed;
++    int result = 0;
++    struct gpio_chip *chip = head->en1_chip;
++
++    spin_lock_irqsave(&chip->bgpio_lock, irq_flags);
++    chip->bgpio_data |= head->en1_mask;
++    started = arch_timer_read_counter();
++    writel(chip->bgpio_data, chip->reg_set);
++    if (!(readl(chip->reg_set) & head->en1_mask))
++        result = -EIO;
++    else {
++        pulse_started = arch_timer_read_counter();
++        head_wait_until(pulse_started, head->pulse_ticks);
++    }
++    chip->bgpio_data &= ~head->en1_mask;
++    writel(chip->bgpio_data, chip->reg_set);
++    if (readl(chip->reg_set) & head->en1_mask)
++        result = -EIO;
++    elapsed = arch_timer_read_counter() - started;
++    spin_unlock_irqrestore(&chip->bgpio_lock, irq_flags);
++    elapsed = div_u64(elapsed * NSEC_PER_SEC, head->counter_hz);
++    head->status.pulses++;
++    head->status.pulse_max_ns = max_t(u32, head->status.pulse_max_ns,
++                                     min_t(u64, elapsed, U32_MAX));
++    return result ? result : elapsed > pt100_head_envelope_limit(&head->profile) ? -ETIME : 0;
++}
++
++static int head_frames(struct pt100_head *head, const u8 *frames, unsigned int count)
++{
++    unsigned long irq_flags;
++    unsigned int index;
++    u64 started;
++    int result;
++
++    if (gpiod_get_value(head->latch) != 1)
++        return -EIO;
++    result = pt100_head_spi_begin(&head->bus);
++    if (result)
++        return result;
++    preempt_disable();
++    started = arch_timer_read_counter();
++    for (index = 0; index < count; ++index) {
++        local_irq_save(irq_flags);
++        if (arch_timer_read_counter() - started >= head->sequence_ticks)
++            result = -ETIMEDOUT;
++        else
++            result = index ? head_pulse(head) : 0;
++        if (!result)
++            result = pt100_head_spi_write(&head->bus,
++                                          frames + index * PT100_HEAD_FRAME_BYTES);
++        if (!result) {
++            head->status.frames++;
++            result = head_latch(head);
++        }
++        local_irq_restore(irq_flags);
++        if (result)
++            break;
++    }
++    if (!result && arch_timer_read_counter() - started >= head->sequence_ticks)
++        result = -ETIMEDOUT;
++    preempt_enable();
++    pt100_head_spi_end(&head->bus);
++    return result;
++}
++
++static int head_reset(struct pt100_head *head)
++{
++    const u8 zero[PT100_HEAD_FRAME_BYTES] = {0};
++
++    gpiod_set_value(head->en1, 0);
++    gpiod_set_value(head->en2, 0);
++    gpiod_set_value(head->latch, 1);
++    head_wait_ticks(head->latch_ticks);
++    return head_frames(head, zero, 1);
++}
++
++static int head_column(struct pt100_head *head, const struct pt100_head_column *column)
++{
++    u8 frames[PT100_HEAD_FRAMES + 1][PT100_HEAD_FRAME_BYTES] = {0};
++    int result = q576_build_frames(column, frames);
++
++    if (result)
++        return result;
++    if (head->last_column_ns) {
++        u64 elapsed = ktime_get_mono_fast_ns() - head->last_column_ns;
++
++        if (elapsed < 100000)
++            head_wait_ticks(pt100_head_ns_to_ticks(head->counter_hz,
++                                                  100000 - elapsed));
++    }
++    result = head_frames(head, &frames[0][0], ARRAY_SIZE(frames));
++    if (result)
++        return head_fault(head, result == -ETIME ? PT100_HEAD_FAULT_PULSE :
++                          result == -ETIMEDOUT ? PT100_HEAD_FAULT_TIMEOUT :
++                          PT100_HEAD_FAULT_IO, result);
++    head->last_column_ns = ktime_get_mono_fast_ns();
++    return 0;
++}
++
++static int head_set_profile(struct pt100_head *head, unsigned long argument)
++{
++    struct pt100_head_profile profile;
++    int result;
++
++    if (head->status.powered || head->status.cleanup_error)
++        return -EBUSY;
++    if (copy_from_user(&profile, (void __user *)argument, sizeof(profile)))
++        return -EFAULT;
++    if (!pt100_head_profile_valid(&profile) || profile.spi_hz > head->bus_max_hz)
++        return -EINVAL;
++    head->spi->max_speed_hz = profile.spi_hz;
++    result = spi_setup(head->spi);
++    if (result)
++        return head_fault(head, PT100_HEAD_FAULT_IO, result);
++    head->profile = profile;
++    head->pulse_ticks = pt100_head_ns_to_ticks(head->counter_hz, profile.pulse_ns);
++    head->profile_set = true;
++    head->status.qualified = 0;
++    return 0;
++}
++
++static int head_qualify(struct pt100_head *head)
++{
++    const struct pt100_head_column blank = {0};
++    int result;
++
++    if (!head->profile_set)
++        return -EINVAL;
++    result = head_hv_off(head);
++    if (result)
++        return result;
++    head->status.pulse_max_ns = 0;
++    result = head_reset(head);
++    if (!result)
++        result = head_column(head, &blank);
++    if (result)
++        return head_fault(head, result == -ETIME ? PT100_HEAD_FAULT_PULSE :
++                          result == -ETIMEDOUT ? PT100_HEAD_FAULT_TIMEOUT :
++                          PT100_HEAD_FAULT_IO, result);
++    head->status.faults = 0;
++    head->status.last_error = 0;
++    head->status.qualified = 1;
++    return 0;
++}
++
++static int head_power_on(struct pt100_head *head)
++{
++    int result;
++
++    if (head->status.powered)
++        return -EALREADY;
++    if (!head->profile_set || !head->status.qualified || head->status.faults ||
++        !pt100_head_profile_can_power(&head->profile))
++        return -EPERM;
++    head->sample_ns = ktime_get_mono_fast_ns();
++    head->sample_edges = atomic_read(&head->edges);
++    usleep_range(50000, 60000);
++    result = head_temperature_check(head);
++    if (result)
++        return head_fault(head, PT100_HEAD_FAULT_TEMPERATURE, result);
++    result = head_reset(head);
++    if (result)
++        return head_fault(head, PT100_HEAD_FAULT_IO, result);
++    head->status.powered = 2;
++    gpiod_set_value_cansleep(head->hv, 1);
++    result = gpiod_get_value_cansleep(head->hv);
++    if (result != 1)
++        return head_fault(head, PT100_HEAD_FAULT_IO, result < 0 ? result : -EIO);
++    head->status.powered = 1;
++    head->lease = jiffies + msecs_to_jiffies(HEAD_LEASE_MS);
++    msleep(20);
++    return 0;
++}
++
++static long head_ioctl(struct file *file, unsigned int command, unsigned long argument)
++{
++    struct pt100_head *head = file->private_data;
++    struct pt100_head_column column;
++    int result = 0;
++
++    mutex_lock(&head->lock);
++    if (head->removing) {
++        result = -ENODEV;
++        goto out;
++    }
++    if (head->status.powered && time_after_eq(jiffies, head->lease))
++        head_fault(head, PT100_HEAD_FAULT_TIMEOUT, -ETIMEDOUT);
++    switch (command) {
++    case PT100_HEAD_IOC_PROFILE:
++        result = head_set_profile(head, argument);
++        break;
++    case PT100_HEAD_IOC_QUALIFY:
++        result = head_qualify(head);
++        break;
++    case PT100_HEAD_IOC_POWER_ON:
++        result = head_power_on(head);
++        break;
++    case PT100_HEAD_IOC_STOP:
++        result = head_hv_off(head);
++        break;
++    case PT100_HEAD_IOC_RESET:
++        if (head->status.powered)
++            result = -EBUSY;
++        else if ((result = head_hv_off(head)) == 0)
++            result = head_reset(head);
++        if (result && result != -EBUSY)
++            result = head_fault(head, PT100_HEAD_FAULT_IO, result);
++        break;
++    case PT100_HEAD_IOC_TEST_COLUMN:
++    case PT100_HEAD_IOC_COLUMN:
++        if (!head->profile_set || !head->status.qualified || head->status.faults ||
++            head->status.cleanup_error ||
++            (command == PT100_HEAD_IOC_TEST_COLUMN ? head->status.powered != 0 :
++                                                   head->status.powered != 1)) {
++            result = -EACCES;
++            break;
++        }
++        if (command == PT100_HEAD_IOC_COLUMN && time_after_eq(jiffies, head->lease)) {
++            result = head_fault(head, PT100_HEAD_FAULT_TIMEOUT, -ETIMEDOUT);
++            break;
++        }
++        if (command == PT100_HEAD_IOC_COLUMN) {
++            result = head_temperature_check(head);
++            if (result) {
++                result = head_fault(head, PT100_HEAD_FAULT_TEMPERATURE, result);
++                break;
++            }
++        }
++        if (copy_from_user(&column, (void __user *)argument, sizeof(column))) {
++            result = -EFAULT;
++            break;
++        }
++        result = head_column(head, &column);
++        if (!result)
++            head->status.columns++;
++        break;
++    case PT100_HEAD_IOC_STATUS:
++        result = head_temperature_check(head);
++        if (result && head->status.powered)
++            head_fault(head, PT100_HEAD_FAULT_TEMPERATURE, result);
++        result = copy_to_user((void __user *)argument, &head->status,
++                              sizeof(head->status)) ? -EFAULT : 0;
++        break;
++    default:
++        result = -ENOTTY;
++    }
++    if (!result && head->status.powered)
++        head->lease = jiffies + msecs_to_jiffies(HEAD_LEASE_MS);
++out:
++    mutex_unlock(&head->lock);
++    return result;
++}
++
++static int head_open(struct inode *inode, struct file *file)
++{
++    struct pt100_head *head = container_of(file->private_data, struct pt100_head, misc);
++    int result = 0;
++
++    if (!capable(CAP_SYS_RAWIO))
++        return -EPERM;
++    mutex_lock(&head->lock);
++    if (head->removing)
++        result = -ENODEV;
++    else if (head->opened)
++        result = -EBUSY;
++    else {
++        result = head_hv_off(head);
++        if (!result) {
++            head->opened = true;
++            kref_get(&head->references);
++            head->profile_set = false;
++            head->status.qualified = 0;
++            file->private_data = head;
++        }
++    }
++    mutex_unlock(&head->lock);
++    return result;
++}
++
++static int head_release(struct inode *inode, struct file *file)
++{
++    struct pt100_head *head = file->private_data;
++    int result;
++
++    mutex_lock(&head->lock);
++    result = head->removing ? 0 : head_hv_off(head);
++    head->opened = false;
++    head->status.qualified = 0;
++    mutex_unlock(&head->lock);
++    kref_put(&head->references, head_free);
++    return result;
++}
++
++static const struct file_operations head_operations = {
++    .owner = THIS_MODULE,
++    .open = head_open,
++    .release = head_release,
++    .unlocked_ioctl = head_ioctl,
++#ifdef CONFIG_COMPAT
++    .compat_ioctl = compat_ptr_ioctl,
++#endif
++    .llseek = no_llseek,
++};
++
++static int head_probe(struct spi_device *spi)
++{
++    struct pt100_head *head;
++    struct device_node *bus_node;
++    u32 address;
++    int result;
++
++    head = kzalloc(sizeof(*head), GFP_KERNEL);
++    if (!head)
++        return -ENOMEM;
++    kref_init(&head->references);
++    result = devm_add_action_or_reset(&spi->dev, head_drop_reference, head);
++    if (result)
++        return result;
++    head->spi = spi;
++    head->bus_max_hz = spi->max_speed_hz;
++    head->en1 = devm_gpiod_get(&spi->dev, "en1", GPIOD_OUT_LOW);
++    if (IS_ERR(head->en1))
++        return PTR_ERR(head->en1);
++    head->en2 = devm_gpiod_get(&spi->dev, "en2", GPIOD_OUT_LOW);
++    if (IS_ERR(head->en2))
++        return PTR_ERR(head->en2);
++    head->latch = devm_gpiod_get(&spi->dev, "latch", GPIOD_OUT_LOW);
++    if (IS_ERR(head->latch))
++        return PTR_ERR(head->latch);
++    head->tco = devm_gpiod_get(&spi->dev, "tco", GPIOD_IN);
++    if (IS_ERR(head->tco))
++        return PTR_ERR(head->tco);
++    if (gpiod_cansleep(head->latch) || gpiod_cansleep(head->en1) ||
++        gpiod_cansleep(head->en2))
++        return -EINVAL;
++    head->en1_chip = gpiod_to_chip(head->en1);
++    if (!head->en1_chip || !head->en1_chip->label ||
++        !strstr(head->en1_chip->label, "5021000") || head->en1_chip->bgpio_bits != 32 ||
++        head->en1_chip->be_bits || !head->en1_chip->reg_set || head->en1_chip->reg_clr ||
++        !head->en1_chip->write_reg || gpiod_is_active_low(head->en1) ||
++        desc_to_gpio(head->en1) - head->en1_chip->base != 8)
++        return -EOPNOTSUPP;
++    head->en1_mask = BIT(8);
++    head->latch_chip = gpiod_to_chip(head->latch);
++    if (!head->latch_chip || head->latch_chip->bgpio_bits != 32 ||
++        head->latch_chip->be_bits || !head->latch_chip->reg_set ||
++        head->latch_chip->reg_clr || gpiod_is_active_low(head->latch) ||
++        desc_to_gpio(head->latch) - head->latch_chip->base != 30)
++        return -EOPNOTSUPP;
++    head->latch_mask = BIT(30);
++    result = head_counter_init(head);
++    if (result)
++        return dev_err_probe(&spi->dev, result, "architected counter validation failed\n");
++    head->hv = devm_gpiod_get(&spi->dev, "hv", GPIOD_OUT_LOW);
++    if (IS_ERR(head->hv))
++        return PTR_ERR(head->hv);
++    bus_node = of_parse_phandle(spi->dev.of_node, "hv-gpios", 0);
++    if (!bus_node)
++        return -EINVAL;
++    result = of_property_read_u32(bus_node, "reg", &address);
++    of_node_put(bus_node);
++    if (result)
++        return result;
++    result = head_hv_off(head);
++    if (result)
++        return dev_err_probe(&spi->dev, result, "MCU HV-off failed; check address/firmware\n");
++    spi->mode = SPI_MODE_1;
++    spi->bits_per_word = 8;
++    result = spi_setup(spi);
++    if (result)
++        return result;
++    result = pt100_head_spi_init(&head->bus, spi);
++    if (result)
++        return dev_err_probe(&spi->dev, result, "polling SPI transport unavailable\n");
++    head->tco_irq = gpiod_to_irq(head->tco);
++    if (head->tco_irq < 0)
++        return head->tco_irq;
++    atomic_set(&head->edges, 0);
++    atomic64_set(&head->last_edge, 0);
++    result = devm_request_irq(&spi->dev, head->tco_irq, head_tco_irq,
++                               IRQF_TRIGGER_RISING, "pt100-head-tco", head);
++    if (result)
++        return result;
++    mutex_init(&head->lock);
++    INIT_DELAYED_WORK(&head->monitor, head_monitor);
++    head->status.abi = PT100_HEAD_ABI;
++    head->status.mcu_address = address;
++    head->sample_ns = ktime_get_mono_fast_ns();
++    head->misc.minor = MISC_DYNAMIC_MINOR;
++    head->misc.name = "pt100-head";
++    head->misc.fops = &head_operations;
++    head->misc.parent = &spi->dev;
++    head->misc.mode = 0600;
++    result = misc_register(&head->misc);
++    if (result)
++        return result;
++    spi_set_drvdata(spi, head);
++    schedule_delayed_work(&head->monitor, msecs_to_jiffies(50));
++    dev_info(&spi->dev, "Q576 timing-v3/readback-start, counter=%uHz, polling FIFO, HV OFF, MCU=0x%02x\n",
++             head->counter_hz, address);
++    if (diagnostic_ignore_temperature)
++        dev_warn(&spi->dev, "DIAGNOSTIC: temperature guard bypassed; temperature reporting remains active\n");
++    return 0;
++}
++
++static int head_remove(struct spi_device *spi)
++{
++    struct pt100_head *head = spi_get_drvdata(spi);
++
++    misc_deregister(&head->misc);
++    mutex_lock(&head->lock);
++    head->removing = true;
++    head_hv_off(head);
++    mutex_unlock(&head->lock);
++    cancel_delayed_work_sync(&head->monitor);
++    return 0;
++}
++
++static void head_shutdown(struct spi_device *spi)
++{
++    struct pt100_head *head = spi_get_drvdata(spi);
++
++    mutex_lock(&head->lock);
++    head->removing = true;
++    head_hv_off(head);
++    mutex_unlock(&head->lock);
++    cancel_delayed_work_sync(&head->monitor);
++}
++
++static int __maybe_unused head_suspend(struct device *device)
++{
++    struct pt100_head *head = spi_get_drvdata(to_spi_device(device));
++    int result;
++
++    mutex_lock(&head->lock);
++    result = head_hv_off(head);
++    head->status.qualified = 0;
++    mutex_unlock(&head->lock);
++    return result;
++}
++
++static SIMPLE_DEV_PM_OPS(head_pm, head_suspend, head_suspend);
++
++static const struct of_device_id head_match[] = {
++    { .compatible = "pt100,q576" },
++    { }
++};
++MODULE_DEVICE_TABLE(of, head_match);
++
++static struct spi_driver head_driver = {
++    .driver = { .name = "pt100-head", .of_match_table = head_match, .pm = &head_pm },
++    .probe = head_probe,
++    .remove = head_remove,
++    .shutdown = head_shutdown,
++};
++module_spi_driver(head_driver);
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("PT100 Q576 inkjet printhead driver");
+diff --git a/interdrv/pt100_head/pt100_head_spi.c b/interdrv/pt100_head/pt100_head_spi.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2055c71485e1fc167c181181b4d0b3254d99b7c
+--- /dev/null
++++ b/interdrv/pt100_head/pt100_head_spi.c
+@@ -0,0 +1,119 @@
++#include <linux/interrupt.h>
++#include <linux/ktime.h>
++#include <linux/of.h>
++#include <linux/pm_runtime.h>
++
++#include "spi-dw.h"
++#include "include/pt100_head_ioctl.h"
++#include "include/pt100_head_spi.h"
++
++#define HEAD_SPI_TIMEOUT_NS 100000ULL
++#define HEAD_SPI_ERRORS (SPI_INT_TXOI | SPI_INT_RXUI | SPI_INT_RXOI)
++
++int pt100_head_spi_init(struct pt100_head_spi *bus, struct spi_device *spi)
++{
++    struct spi_controller *controller = spi->controller;
++    struct dw_spi *hardware;
++
++    if (!of_device_is_compatible(controller->dev.of_node, "snps,dw-apb-ssi") &&
++        !of_device_is_compatible(controller->dev.of_node, "snps,dw-apb-ssi-4.04a"))
++        return -EOPNOTSUPP;
++    if (controller->set_cs != dw_spi_set_cs || spi->cs_gpiod ||
++        spi->mode != SPI_MODE_1 || spi->bits_per_word != 8)
++        return -EOPNOTSUPP;
++    hardware = spi_controller_get_devdata(controller);
++    if (!hardware || hardware->master != controller || !hardware->regs ||
++        hardware->fifo_len < PT100_HEAD_FRAME_BYTES || hardware->irq < 0 ||
++        (hardware->reg_io_width && hardware->reg_io_width != 4) ||
++        !spi_get_ctldata(spi))
++        return -EOPNOTSUPP;
++    bus->spi = spi;
++    bus->controller = hardware;
++    return 0;
++}
++
++int pt100_head_spi_begin(struct pt100_head_spi *bus)
++{
++    struct spi_controller *controller = bus->spi->controller;
++    struct dw_spi *hardware = bus->controller;
++    struct dw_spi_cfg config = {
++        .tmode = SPI_TMOD_TR,
++        .dfs = 8,
++        .freq = bus->spi->max_speed_hz,
++    };
++    int result;
++
++    if (controller->auto_runtime_pm) {
++        result = pm_runtime_get_sync(controller->dev.parent);
++        if (result < 0) {
++            pm_runtime_put_noidle(controller->dev.parent);
++            return result;
++        }
++    }
++    spi_bus_lock(controller);
++    mutex_lock(&controller->io_mutex);
++    writel(0, hardware->regs + DW_SPI_IMR);
++    readl(hardware->regs + DW_SPI_IMR);
++    synchronize_irq(hardware->irq);
++    spi_enable_chip(hardware, 0);
++    writel(0, hardware->regs + DW_SPI_SER);
++    writel(0, hardware->regs + DW_SPI_DMACR);
++    readl(hardware->regs + DW_SPI_ICR);
++    dw_spictrl_update_config(hardware, bus->spi, &config);
++    spi_enable_chip(hardware, 1);
++    readl(hardware->regs + DW_SPI_SSIENR);
++    return 0;
++}
++
++int pt100_head_spi_write(struct pt100_head_spi *bus, const u8 *frame)
++{
++    struct dw_spi *hardware = bus->controller;
++    unsigned int index;
++    u64 started;
++    u32 received, status;
++    int result = 0;
++
++    if (readl(hardware->regs + DW_SPI_TXFLR) ||
++        readl(hardware->regs + DW_SPI_RXFLR))
++        return -EIO;
++    for (index = 0; index < PT100_HEAD_FRAME_BYTES; ++index)
++        dw_write_io_reg(hardware, DW_SPI_DR, frame[index]);
++    started = ktime_get_ns();
++    writel(BIT(bus->spi->chip_select), hardware->regs + DW_SPI_SER);
++    for (;;) {
++        if (readl(hardware->regs + DW_SPI_RISR) & HEAD_SPI_ERRORS) {
++            result = -EIO;
++            break;
++        }
++        received = readl(hardware->regs + DW_SPI_RXFLR);
++        status = readl(hardware->regs + DW_SPI_SR);
++        if (received == PT100_HEAD_FRAME_BYTES && !(status & SR_BUSY))
++            break;
++        if (ktime_get_ns() - started >= HEAD_SPI_TIMEOUT_NS) {
++            result = -ETIMEDOUT;
++            break;
++        }
++        cpu_relax();
++    }
++    writel(0, hardware->regs + DW_SPI_SER);
++    if (result)
++        return result;
++    for (index = 0; index < PT100_HEAD_FRAME_BYTES; ++index)
++        dw_read_io_reg(hardware, DW_SPI_DR);
++    return readl(hardware->regs + DW_SPI_TXFLR) ||
++           readl(hardware->regs + DW_SPI_RXFLR) ? -EIO : 0;
++}
++
++void pt100_head_spi_end(struct pt100_head_spi *bus)
++{
++    struct spi_controller *controller = bus->spi->controller;
++    struct dw_spi *hardware = bus->controller;
++
++    spi_enable_chip(hardware, 0);
++    writel(0, hardware->regs + DW_SPI_SER);
++    readl(hardware->regs + DW_SPI_ICR);
++    mutex_unlock(&controller->io_mutex);
++    spi_bus_unlock(controller);
++    if (controller->auto_runtime_pm)
++        pm_runtime_put(controller->dev.parent);
++}
+diff --git a/interdrv/pt100_head/pt100_mcu_gpio.c b/interdrv/pt100_head/pt100_mcu_gpio.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3317e8dbdcfcb7fda78d7ced95b712282312792
+--- /dev/null
++++ b/interdrv/pt100_head/pt100_mcu_gpio.c
+@@ -0,0 +1,153 @@
++#include <linux/gpio/driver.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/slab.h>
++
++struct pt100_mcu {
++    struct i2c_client *client;
++    struct gpio_chip chip;
++};
++
++static ssize_t mcu_usb_show(struct device *device, unsigned int offset, char *buffer)
++{
++    int result = i2c_smbus_read_byte_data(to_i2c_client(device), offset);
++
++    return result < 0 ? result : sysfs_emit(buffer, "%u\n", !!result);
++}
++
++static ssize_t mcu_usb_store(struct device *device, unsigned int offset,
++                             const char *buffer, size_t count)
++{
++    struct i2c_client *client = to_i2c_client(device);
++    bool value;
++    int result = kstrtobool(buffer, &value);
++
++    if (result)
++        return result;
++    result = i2c_smbus_write_byte_data(client, offset, value);
++    if (result)
++        return result;
++    result = i2c_smbus_read_byte_data(client, offset);
++    if (result < 0)
++        return result;
++    return !!result == value ? count : -EIO;
++}
++
++static ssize_t usb_host_power_show(struct device *device,
++                                   struct device_attribute *attribute, char *buffer)
++{
++    return mcu_usb_show(device, 2, buffer);
++}
++
++static ssize_t usb_host_power_store(struct device *device,
++                                    struct device_attribute *attribute,
++                                    const char *buffer, size_t count)
++{
++    return mcu_usb_store(device, 2, buffer, count);
++}
++
++static ssize_t usb_device_enable_show(struct device *device,
++                                      struct device_attribute *attribute, char *buffer)
++{
++    return mcu_usb_show(device, 5, buffer);
++}
++
++static ssize_t usb_device_enable_store(struct device *device,
++                                       struct device_attribute *attribute,
++                                       const char *buffer, size_t count)
++{
++    return mcu_usb_store(device, 5, buffer, count);
++}
++
++static DEVICE_ATTR_RW(usb_host_power);
++static DEVICE_ATTR_RW(usb_device_enable);
++
++static struct attribute *mcu_attributes[] = {
++    &dev_attr_usb_host_power.attr,
++    &dev_attr_usb_device_enable.attr,
++    NULL,
++};
++
++static const struct attribute_group mcu_group = {
++    .attrs = mcu_attributes,
++};
++
++static const struct attribute_group *mcu_groups[] = {
++    &mcu_group,
++    NULL,
++};
++
++static int mcu_get(struct gpio_chip *chip, unsigned int offset)
++{
++    struct pt100_mcu *mcu = gpiochip_get_data(chip);
++    int result = i2c_smbus_read_byte_data(mcu->client, offset);
++
++    return result < 0 ? result : result ? 1 : 0;
++}
++
++static int mcu_output(struct gpio_chip *chip, unsigned int offset, int value)
++{
++    struct pt100_mcu *mcu = gpiochip_get_data(chip);
++
++    return i2c_smbus_write_byte_data(mcu->client, offset, !!value);
++}
++
++static void mcu_set(struct gpio_chip *chip, unsigned int offset, int value)
++{
++    struct pt100_mcu *mcu = gpiochip_get_data(chip);
++    int result = mcu_output(chip, offset, value);
++
++    if (result)
++        dev_err_ratelimited(&mcu->client->dev, "GPIO %u write failed: %d\n", offset, result);
++}
++
++static int mcu_direction(struct gpio_chip *chip, unsigned int offset)
++{
++    return GPIO_LINE_DIRECTION_OUT;
++}
++
++static int mcu_probe(struct i2c_client *client, const struct i2c_device_id *identifier)
++{
++    struct pt100_mcu *mcu;
++
++    if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
++        return -EOPNOTSUPP;
++    mcu = devm_kzalloc(&client->dev, sizeof(*mcu), GFP_KERNEL);
++    if (!mcu)
++        return -ENOMEM;
++    mcu->client = client;
++    mcu->chip.label = "pt100-mcu";
++    mcu->chip.parent = &client->dev;
++    mcu->chip.owner = THIS_MODULE;
++    mcu->chip.base = -1;
++    mcu->chip.ngpio = 8;
++    mcu->chip.can_sleep = true;
++    mcu->chip.get = mcu_get;
++    mcu->chip.set = mcu_set;
++    mcu->chip.get_direction = mcu_direction;
++    mcu->chip.direction_output = mcu_output;
++    return devm_gpiochip_add_data(&client->dev, &mcu->chip, mcu);
++}
++
++static const struct of_device_id mcu_match[] = {
++    { .compatible = "pt100,ciu32f003-gpio" },
++    { }
++};
++MODULE_DEVICE_TABLE(of, mcu_match);
++
++static const struct i2c_device_id mcu_identifiers[] = {
++    { "pt100-mcu-gpio", 0 },
++    { }
++};
++MODULE_DEVICE_TABLE(i2c, mcu_identifiers);
++
++static struct i2c_driver pt100_mcu_driver = {
++    .driver = { .name = "pt100-mcu-gpio", .of_match_table = mcu_match,
++                .dev_groups = mcu_groups },
++    .probe = mcu_probe,
++    .id_table = mcu_identifiers,
++};
++
++module_i2c_driver(pt100_mcu_driver);
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("PT100 shared MCU GPIO and USB controls");
+diff --git a/interdrv/pt100_head/q576_protocol.c b/interdrv/pt100_head/q576_protocol.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2bb80042408b5a1e75e4dd3cc772eeca9fffc655
+--- /dev/null
++++ b/interdrv/pt100_head/q576_protocol.c
+@@ -0,0 +1,35 @@
++#include "include/q576_protocol.h"
++
++#ifdef __KERNEL__
++#include <linux/errno.h>
++#else
++#include <errno.h>
++#endif
++
++int q576_build_frames(const struct pt100_head_column *column,
++                     __u8 frames[PT100_HEAD_FRAMES][PT100_HEAD_FRAME_BYTES])
++{
++    unsigned int position, color, bank, byte;
++
++    if (!column || !frames || column->reverse > 1 || column->reserved)
++        return -EINVAL;
++    for (position = 0; position < PT100_HEAD_FRAMES; ++position) {
++        unsigned int sequence = column->reverse ? 31 - position : position;
++        unsigned int half = sequence / 16;
++        unsigned int address = sequence % 16;
++        __u64 packed = address;
++
++        for (color = 0; color < PT100_HEAD_COLORS; ++color) {
++            for (bank = 0; bank < 6; ++bank) {
++                unsigned int nozzle = bank * 32 + address * 2 + half;
++                unsigned int bit = color * 12 + half * 6 + bank + 4;
++
++                if (column->dots[color][nozzle / 8] & (1U << (nozzle % 8)))
++                    packed |= ((__u64)1 << bit);
++            }
++        }
++        for (byte = 0; byte < PT100_HEAD_FRAME_BYTES; ++byte)
++            frames[position][byte] = packed >> ((4 - byte) * 8);
++    }
++    return 0;
++}
