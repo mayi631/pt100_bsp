@@ -6,6 +6,11 @@ Keep the complete module sources and build integration in osdrv.
 Build and install both modules with MAKE_KO for the PT100 board only.
 Share MCU GPIO access with touch reset and USB role control.
 
+Expose LATCH pulse width and intra-column frame rate through the profile.
+Allow 5us EN1 requests in waveform and powered modes following the
+user-reported cartridge vendor confirmation. Keep power verification,
+temperature checks and physical timing qualification requirements.
+
 diff --git a/Makefile b/Makefile
 index f4d2565e7c271609a4bb2e4abd5f5eecd1c4cb96..f1b3cff46bcb36dbc00b95670ee9e7d47d96e291 100644
 --- a/Makefile
@@ -52,10 +57,10 @@ index 0000000000000000000000000000000000000000..48b103d2d8ff0af9dd4c976cc8530f81
 +	$(MAKE) -C $(KERNEL_DIR) M=$(CURDIR) clean
 diff --git a/interdrv/pt100_head/include/pt100_head_ioctl.h b/interdrv/pt100_head/include/pt100_head_ioctl.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb474df3d1a82b49897faa9778a2596ac028c909
+index 0000000000000000000000000000000000000000..6e6bd8c9c9bb125be024e603384e2c998116fc0f
 --- /dev/null
 +++ b/interdrv/pt100_head/include/pt100_head_ioctl.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,64 @@
 +#ifndef PT100_HEAD_IOCTL_H
 +#define PT100_HEAD_IOCTL_H
 +
@@ -81,7 +86,9 @@ index 0000000000000000000000000000000000000000..cb474df3d1a82b49897faa9778a2596a
 +    __u32 pulse_ns;
 +    __u32 supply_mv;
 +    __u32 verification;
-+    __u32 reserved[3];
++    __u32 latch_ns;
++    __u32 latch_hz;
++    __u32 reserved[1];
 +};
 +
 +struct pt100_head_column {
@@ -144,10 +151,10 @@ index 0000000000000000000000000000000000000000..4e666b974226b8fc0002b5f030b5ec93
 +#endif
 diff --git a/interdrv/pt100_head/include/pt100_head_timing.h b/interdrv/pt100_head/include/pt100_head_timing.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..74d14386f3b273edc6e8910e03519d9ce4b442f9
+index 0000000000000000000000000000000000000000..cdaacaadbfb49f817438cb23fbccf715b383e330
 --- /dev/null
 +++ b/interdrv/pt100_head/include/pt100_head_timing.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,77 @@
 +#ifndef PT100_HEAD_TIMING_H
 +#define PT100_HEAD_TIMING_H
 +
@@ -158,24 +165,44 @@ index 0000000000000000000000000000000000000000..74d14386f3b273edc6e8910e03519d9c
 +#endif
 +
 +#define PT100_HEAD_WAVEFORM_PULSE_NS 3000U
-+#define PT100_HEAD_INK_PULSE_MAX_NS 2000U
-+#define PT100_HEAD_INK_ENVELOPE_NS 3000U
-+#define PT100_HEAD_WAVEFORM_ENVELOPE_NS 6000U
++#define PT100_HEAD_WAVEFORM_PULSE_MAX_NS 5000U
++#define PT100_HEAD_INK_PULSE_MAX_NS 5000U
++#define PT100_HEAD_INK_ENVELOPE_NS 8000U
++#define PT100_HEAD_WAVEFORM_ENVELOPE_NS 8000U
++#define PT100_HEAD_LATCH_DEFAULT_NS 100U
++#define PT100_HEAD_LATCH_MAX_NS 3000U
++#define PT100_HEAD_LATCH_MIN_HZ 1000U
++#define PT100_HEAD_LATCH_MAX_HZ 100000U
++
++static inline __u32 pt100_head_frame_ns(const struct pt100_head_profile *profile)
++{
++    return profile->latch_hz ? 1000000000U / profile->latch_hz +
++                              !!(1000000000U % profile->latch_hz) : 0;
++}
++
++static inline __u32 pt100_head_latch_ns(const struct pt100_head_profile *profile)
++{
++    return profile->latch_ns ? profile->latch_ns : PT100_HEAD_LATCH_DEFAULT_NS;
++}
 +
 +static inline int pt100_head_profile_valid(const struct pt100_head_profile *profile)
 +{
 +    __u32 pulse_limit = profile->verification == PT100_HEAD_WAVEFORM_ONLY ?
-+                       PT100_HEAD_WAVEFORM_PULSE_NS : PT100_HEAD_INK_PULSE_MAX_NS;
++                       PT100_HEAD_WAVEFORM_PULSE_MAX_NS : PT100_HEAD_INK_PULSE_MAX_NS;
 +    unsigned int index;
 +
 +    if (profile->abi != PT100_HEAD_ABI || profile->spi_hz < 1000000 ||
 +        profile->spi_hz > 25000000 || profile->pulse_ns < 500 ||
 +        profile->pulse_ns > pulse_limit || profile->supply_mv < 10000 ||
 +        profile->supply_mv > 14000 ||
++        pt100_head_latch_ns(profile) < PT100_HEAD_LATCH_DEFAULT_NS ||
++        pt100_head_latch_ns(profile) > PT100_HEAD_LATCH_MAX_NS ||
++        (profile->latch_hz && (profile->latch_hz < PT100_HEAD_LATCH_MIN_HZ ||
++                               profile->latch_hz > PT100_HEAD_LATCH_MAX_HZ)) ||
 +        (profile->verification != PT100_HEAD_WAVEFORM_ONLY &&
 +         (profile->verification & ~(PT100_HEAD_VERIFY_SUPPLY | PT100_HEAD_VERIFY_TIMING))))
 +        return 0;
-+    for (index = 0; index < 3; ++index)
++    for (index = 0; index < 1; ++index)
 +        if (profile->reserved[index])
 +            return 0;
 +    return 1;
@@ -222,10 +249,10 @@ index 0000000000000000000000000000000000000000..0ac0de939c62d7db3b58ad1e82421621
 +#endif
 diff --git a/interdrv/pt100_head/pt100_head_driver.c b/interdrv/pt100_head/pt100_head_driver.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd23413e2881a
+index 0000000000000000000000000000000000000000..2443032dc1de2ade4a48325fc154e1027f951a54
 --- /dev/null
 +++ b/interdrv/pt100_head/pt100_head_driver.c
-@@ -0,0 +1,687 @@
+@@ -0,0 +1,701 @@
 +#include <linux/capability.h>
 +#include <linux/delay.h>
 +#include <linux/fs.h>
@@ -251,7 +278,6 @@ index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd234
 +#include "include/pt100_head_timing.h"
 +
 +#define HEAD_LEASE_MS 2000
-+#define HEAD_LATCH_NS 100
 +#define HEAD_SEQUENCE_MAX_NS 5000000
 +
 +static bool diagnostic_ignore_temperature;
@@ -272,6 +298,8 @@ index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd234
 +    u32 counter_hz;
 +    u32 pulse_ticks;
 +    u32 latch_ticks;
++    u32 frame_ticks;
++    u64 latch_started;
 +    u32 sequence_ticks;
 +    struct gpio_desc *en2;
 +    struct gpio_desc *tco;
@@ -426,7 +454,7 @@ index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd234
 +    tolerance = div_u64(expected, 10);
 +    if (!expected || ticks < expected - tolerance || ticks > expected + tolerance)
 +        return -EIO;
-+    head->latch_ticks = pt100_head_ns_to_ticks(head->counter_hz, HEAD_LATCH_NS);
++    head->latch_ticks = pt100_head_ns_to_ticks(head->counter_hz, PT100_HEAD_LATCH_DEFAULT_NS);
 +    head->sequence_ticks = pt100_head_ns_to_ticks(head->counter_hz, HEAD_SEQUENCE_MAX_NS);
 +    return 0;
 +}
@@ -440,6 +468,7 @@ index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd234
 +    spin_lock_irqsave(&chip->bgpio_lock, irq_flags);
 +    chip->bgpio_data &= ~head->latch_mask;
 +    writel(chip->bgpio_data, chip->reg_set);
++    head->latch_started = arch_timer_read_counter();
 +    if (readl(chip->reg_set) & head->latch_mask)
 +        result = -EIO;
 +    head_wait_ticks(head->latch_ticks);
@@ -507,7 +536,15 @@ index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd234
 +                                          frames + index * PT100_HEAD_FRAME_BYTES);
 +        if (!result) {
 +            head->status.frames++;
-+            result = head_latch(head);
++            if (index && head->frame_ticks) {
++                local_irq_restore(irq_flags);
++                head_wait_until(head->latch_started, head->frame_ticks);
++                local_irq_save(irq_flags);
++            }
++            if (arch_timer_read_counter() - started >= head->sequence_ticks)
++                result = -ETIMEDOUT;
++            else
++                result = head_latch(head);
 +        }
 +        local_irq_restore(irq_flags);
 +        if (result)
@@ -571,6 +608,10 @@ index 0000000000000000000000000000000000000000..ef336e720d128008b574588101ddd234
 +        return head_fault(head, PT100_HEAD_FAULT_IO, result);
 +    head->profile = profile;
 +    head->pulse_ticks = pt100_head_ns_to_ticks(head->counter_hz, profile.pulse_ns);
++    head->latch_ticks = pt100_head_ns_to_ticks(head->counter_hz, pt100_head_latch_ns(&profile));
++    head->frame_ticks = pt100_head_ns_to_ticks(head->counter_hz, pt100_head_frame_ns(&profile));
++    head->sequence_ticks = pt100_head_ns_to_ticks(head->counter_hz,
++        HEAD_SEQUENCE_MAX_NS + PT100_HEAD_FRAMES * pt100_head_frame_ns(&profile));
 +    head->profile_set = true;
 +    head->status.qualified = 0;
 +    return 0;
