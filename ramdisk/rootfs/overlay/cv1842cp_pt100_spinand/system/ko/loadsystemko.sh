@@ -21,9 +21,33 @@ devmem 0x03001038 32 3
 #
 # Start to insert kernel modules
 #
+head_ignore_temperature=0
+if [ -r /mnt/data/head-temperature.conf ]; then
+    head_ignore_temperature=$(awk -F= '
+        { sub(/\r$/, "") }
+        /^[[:space:]]*(#|$)/ { next }
+        NF == 2 && $1 == "temperature_protection" && $2 ~ /^[01]$/ {
+            protection = $2
+            seen++
+            next
+        }
+        { invalid = 1 }
+        END { print (!invalid && seen == 1 && protection == "0") ? 1 : 0 }
+    ' /mnt/data/head-temperature.conf)
+fi
 if [ -n "$modules_seq" ]; then
     for mod in $modules_seq; do
-        insmod "$mod"
+        if [ "$mod" = /system/ko/pt100_head.ko ]; then
+            if [ "$head_ignore_temperature" = 1 ]; then
+                echo "PT100 head: temperature protection OFF (persistent diagnostic setting)"
+                insmod "$mod" diagnostic_ignore_temperature=1
+            else
+                echo "PT100 head: temperature protection ON"
+                insmod "$mod"
+            fi
+        else
+            insmod "$mod"
+        fi
     done
 fi
 
