@@ -1,0 +1,415 @@
+From: mayi <3363523343@qq.com>
+Date: Sat, 26 Dec 2026 12:12:00 +0800
+Subject: [PATCH] sensor: update PT100 IMX135 initialization and check register writes
+
+diff --git a/sony_imx135/imx135_sensor_ctl.c b/sony_imx135/imx135_sensor_ctl.c
+index 6a7eb2931d73974d7216108c3c38162b470e0bf4..d34ba7dcc512432966cf0fab184157e8b9412d69 100644
+--- a/sony_imx135/imx135_sensor_ctl.c
++++ b/sony_imx135/imx135_sensor_ctl.c
+@@ -4,7 +4,7 @@
+ #include "imx135_cmos_ex.h"
+ #include "sensor_i2c.h"
+ 
+-static void imx135_linear_8M25_init(VI_PIPE ViPipe);
++static int imx135_linear_8M25_init(VI_PIPE ViPipe);
+ 
+ 
+ CVI_U8 imx135_i2c_addr = 0x1a;
+@@ -54,34 +54,55 @@ void imx135_restart(VI_PIPE ViPipe)
+ 	imx135_write_register(ViPipe, 0x3002, 0x00); /* master mode start */
+ }
+ 
+-void imx135_default_reg_init(VI_PIPE ViPipe)
++static int imx135_init_write(VI_PIPE ViPipe, int addr, int data)
++{
++	int ret = imx135_write_register(ViPipe, addr, data);
++
++	if (ret != CVI_SUCCESS) {
++		CVI_TRACE_SNS(CVI_DBG_ERR,
++			"IMX135 init write failed: pipe=%d bus=%u slave=0x%02x reg=0x%04x value=0x%02x ret=%d\n",
++			ViPipe, (unsigned int)(CVI_U8)g_aunImx135_BusInfo[ViPipe].s8I2cDev,
++			(unsigned int)(CVI_U8)g_aunImx135_AddrInfo[ViPipe].s8I2cAddr,
++			(unsigned int)addr, (unsigned int)data, ret);
++	}
++	return ret;
++}
++
++static int imx135_default_reg_init(VI_PIPE ViPipe)
+ {
+ 	CVI_U32 i;
++	int failures = 0;
+ 
+ 	for (i = 0; i < g_pastImx135[ViPipe]->astSyncInfo[0].snsCfg.u32RegNum; i++) {
+-		imx135_write_register(ViPipe,
++		if (imx135_init_write(ViPipe,
+ 				g_pastImx135[ViPipe]->astSyncInfo[0].snsCfg.astI2cData[i].u32RegAddr,
+-				g_pastImx135[ViPipe]->astSyncInfo[0].snsCfg.astI2cData[i].u32Data);
++				g_pastImx135[ViPipe]->astSyncInfo[0].snsCfg.astI2cData[i].u32Data) != CVI_SUCCESS)
++			failures++;
+ 	}
++	return failures;
+ }
+ 
+ void imx135_init(VI_PIPE ViPipe)
+ {
+ 	WDR_MODE_E        enWDRMode;
+ 	CVI_U8            u8ImgMode;
++	int ret;
+ 
+ 	enWDRMode   = g_pastImx135[ViPipe]->enWDRMode;
+ 	u8ImgMode   = g_pastImx135[ViPipe]->u8ImgMode;
+ 
+-	imx135_i2c_init(ViPipe);
+-	if (enWDRMode == WDR_MODE_2To1_LINE) {
+-
+-	} else {
+-		if (u8ImgMode == IMX135_MODE_8M25)
+-			imx135_linear_8M25_init(ViPipe);
+-		else {
+-		}
++	g_pastImx135[ViPipe]->bInit = CVI_FALSE;
++	ret = imx135_i2c_init(ViPipe);
++	if (ret != CVI_SUCCESS) {
++		CVI_TRACE_SNS(CVI_DBG_ERR, "IMX135 I2C init failed: pipe=%d ret=%d\n", ViPipe, ret);
++		return;
+ 	}
++	if (enWDRMode == WDR_MODE_2To1_LINE || u8ImgMode != IMX135_MODE_8M25)
++		return;
++
++	if (imx135_linear_8M25_init(ViPipe) != CVI_SUCCESS)
++		return;
++
+ 	g_pastImx135[ViPipe]->bInit = CVI_TRUE;
+ }
+ #define IMX135_CHIP_ID_HI_ADDR		0x0016
+@@ -119,156 +140,183 @@ int imx135_probe(VI_PIPE ViPipe)
+ 	return CVI_SUCCESS;
+ }
+ 
+-static void imx135_linear_8M25_init(VI_PIPE ViPipe)
++static int imx135_linear_8M25_init(VI_PIPE ViPipe)
+ {
+ 	// MCLK:24Mhz, MIPI DATA RATE:728Mbps, HTS:4572, VTS:3056, PIXEL CLK:176Mhz X 2CH
+-	imx135_write_register(ViPipe, 0x0100, 0x00);
+-	imx135_write_register(ViPipe, 0x0101, 0x00);
+-	imx135_write_register(ViPipe, 0x0105, 0x01);
+-	imx135_write_register(ViPipe, 0x0110, 0x00);
+-	imx135_write_register(ViPipe, 0x0220, 0x01);
+-	imx135_write_register(ViPipe, 0x3302, 0x11);
+-	imx135_write_register(ViPipe, 0x3833, 0x20);
+-	imx135_write_register(ViPipe, 0x3893, 0x00);
+-	imx135_write_register(ViPipe, 0x3906, 0x08);
+-	imx135_write_register(ViPipe, 0x3907, 0x01);
+-	imx135_write_register(ViPipe, 0x391B, 0x01);
+-	imx135_write_register(ViPipe, 0x3C09, 0x01);
+-	imx135_write_register(ViPipe, 0x600A, 0x00);
+-	imx135_write_register(ViPipe, 0x3008, 0xB0);
+-	imx135_write_register(ViPipe, 0x320A, 0x01);
+-	imx135_write_register(ViPipe, 0x320D, 0x10);
+-	imx135_write_register(ViPipe, 0x3216, 0x2E);
+-	imx135_write_register(ViPipe, 0x322C, 0x02);
+-	imx135_write_register(ViPipe, 0x3409, 0x0C);
+-	imx135_write_register(ViPipe, 0x340C, 0x2D);
+-	imx135_write_register(ViPipe, 0x3411, 0x39);
+-	imx135_write_register(ViPipe, 0x3414, 0x1E);
+-	imx135_write_register(ViPipe, 0x3427, 0x04);
+-	imx135_write_register(ViPipe, 0x3480, 0x1E);
+-	imx135_write_register(ViPipe, 0x3484, 0x1E);
+-	imx135_write_register(ViPipe, 0x3488, 0x1E);
+-	imx135_write_register(ViPipe, 0x348C, 0x1E);
+-	imx135_write_register(ViPipe, 0x3490, 0x1E);
+-	imx135_write_register(ViPipe, 0x3494, 0x1E);
+-	imx135_write_register(ViPipe, 0x3511, 0x8F);
+-	imx135_write_register(ViPipe, 0x364F, 0x2D);
+-	imx135_write_register(ViPipe, 0x011E, 0x18);
+-	imx135_write_register(ViPipe, 0x011F, 0x00);
+-	imx135_write_register(ViPipe, 0x0301, 0x05);
+-	imx135_write_register(ViPipe, 0x0303, 0x01);
+-	imx135_write_register(ViPipe, 0x0304, 0x01);
+-	imx135_write_register(ViPipe, 0x0305, 0x0C);
+-	imx135_write_register(ViPipe, 0x0307, 0x4F);
+-	imx135_write_register(ViPipe, 0x0309, 0x05);
+-	imx135_write_register(ViPipe, 0x030B, 0x01);
+-	imx135_write_register(ViPipe, 0x030C, 0x01);
+-	imx135_write_register(ViPipe, 0x030D, 0xB8);
+-	imx135_write_register(ViPipe, 0x030E, 0x01);
+-	imx135_write_register(ViPipe, 0x3A06, 0x11);
+-	imx135_write_register(ViPipe, 0x0108, 0x03);
+-	imx135_write_register(ViPipe, 0x0112, 0x0A);
+-	imx135_write_register(ViPipe, 0x0113, 0x0A);
+-	imx135_write_register(ViPipe, 0x0381, 0x01);
+-	imx135_write_register(ViPipe, 0x0383, 0x01);
+-	imx135_write_register(ViPipe, 0x0385, 0x01);
+-	imx135_write_register(ViPipe, 0x0387, 0x01);
+-	imx135_write_register(ViPipe, 0x0390, 0x00);
+-	imx135_write_register(ViPipe, 0x0391, 0x11);
+-	imx135_write_register(ViPipe, 0x0392, 0x00);
+-	imx135_write_register(ViPipe, 0x0401, 0x00);
+-	imx135_write_register(ViPipe, 0x0404, 0x00);
+-	imx135_write_register(ViPipe, 0x0405, 0x10);
+-	imx135_write_register(ViPipe, 0x4082, 0x01);
+-	imx135_write_register(ViPipe, 0x4083, 0x01);
+-	imx135_write_register(ViPipe, 0x7006, 0x04);
+-	imx135_write_register(ViPipe, 0x0700, 0x00);
+-	imx135_write_register(ViPipe, 0x3A63, 0x00);
+-	imx135_write_register(ViPipe, 0x4100, 0xF8);
+-	imx135_write_register(ViPipe, 0x4203, 0xFF);
+-	imx135_write_register(ViPipe, 0x4344, 0x00);
+-	imx135_write_register(ViPipe, 0x441C, 0x01);
+-	imx135_write_register(ViPipe, 0x0340, 0x0C);
+-	imx135_write_register(ViPipe, 0x0341, 0x06);
+-	imx135_write_register(ViPipe, 0x0342, 0x11);
+-	imx135_write_register(ViPipe, 0x0343, 0xDC);
+-	imx135_write_register(ViPipe, 0x0344, 0x00);
+-	imx135_write_register(ViPipe, 0x0345, 0xB4);
+-	imx135_write_register(ViPipe, 0x0346, 0x01);
+-	imx135_write_register(ViPipe, 0x0347, 0xDC);
+-	imx135_write_register(ViPipe, 0x0348, 0x0F);
+-	imx135_write_register(ViPipe, 0x0349, 0xBB);
+-	imx135_write_register(ViPipe, 0x034A, 0x0A);
+-	imx135_write_register(ViPipe, 0x034B, 0x53);
+-	imx135_write_register(ViPipe, 0x034C, 0x0F);
+-	imx135_write_register(ViPipe, 0x034D, 0x08);
+-	imx135_write_register(ViPipe, 0x034E, 0x08);
+-	imx135_write_register(ViPipe, 0x034F, 0x78);
+-	imx135_write_register(ViPipe, 0x0350, 0x00);
+-	imx135_write_register(ViPipe, 0x0351, 0x00);
+-	imx135_write_register(ViPipe, 0x0352, 0x00);
+-	imx135_write_register(ViPipe, 0x0353, 0x00);
+-	imx135_write_register(ViPipe, 0x0354, 0x0F);
+-	imx135_write_register(ViPipe, 0x0355, 0x08);
+-	imx135_write_register(ViPipe, 0x0356, 0x08);
+-	imx135_write_register(ViPipe, 0x0357, 0x78);
+-	imx135_write_register(ViPipe, 0x301D, 0x30);
+-	imx135_write_register(ViPipe, 0x3310, 0x10);
+-	imx135_write_register(ViPipe, 0x3311, 0x70);
+-	imx135_write_register(ViPipe, 0x3312, 0x0C);
+-	imx135_write_register(ViPipe, 0x3313, 0x30);
+-	imx135_write_register(ViPipe, 0x3314, 0x00);
+-	imx135_write_register(ViPipe, 0x331C, 0x01);
+-	imx135_write_register(ViPipe, 0x331D, 0x68);
+-	imx135_write_register(ViPipe, 0x4084, 0x00);
+-	imx135_write_register(ViPipe, 0x4085, 0x00);
+-	imx135_write_register(ViPipe, 0x4086, 0x00);
+-	imx135_write_register(ViPipe, 0x4087, 0x00);
+-	imx135_write_register(ViPipe, 0x4400, 0x00);
+-	imx135_write_register(ViPipe, 0x0830, 0x87);
+-	imx135_write_register(ViPipe, 0x0831, 0x3F);
+-	imx135_write_register(ViPipe, 0x0832, 0x67);
+-	imx135_write_register(ViPipe, 0x0833, 0x3F);
+-	imx135_write_register(ViPipe, 0x0834, 0x3F);
+-	imx135_write_register(ViPipe, 0x0835, 0x4F);
+-	imx135_write_register(ViPipe, 0x0836, 0xDF);
+-	imx135_write_register(ViPipe, 0x0837, 0x47);
+-	imx135_write_register(ViPipe, 0x0839, 0x1F);
+-	imx135_write_register(ViPipe, 0x083A, 0x17);
+-	imx135_write_register(ViPipe, 0x083B, 0x02);
+-	imx135_write_register(ViPipe, 0x0202, 0x09);
+-	imx135_write_register(ViPipe, 0x0203, 0xC0);
+-	imx135_write_register(ViPipe, 0x0205, 0x00);
+-	imx135_write_register(ViPipe, 0x020E, 0x01);
+-	imx135_write_register(ViPipe, 0x020F, 0x00);
+-	imx135_write_register(ViPipe, 0x0210, 0x01);
+-	imx135_write_register(ViPipe, 0x0211, 0x00);
+-	imx135_write_register(ViPipe, 0x0212, 0x01);
+-	imx135_write_register(ViPipe, 0x0213, 0x00);
+-	imx135_write_register(ViPipe, 0x0214, 0x01);
+-	imx135_write_register(ViPipe, 0x0215, 0x00);
+-	imx135_write_register(ViPipe, 0x0230, 0x00);
+-	imx135_write_register(ViPipe, 0x0231, 0x00);
+-	imx135_write_register(ViPipe, 0x0233, 0x00);
+-	imx135_write_register(ViPipe, 0x0234, 0x00);
+-	imx135_write_register(ViPipe, 0x0235, 0x40);
+-	imx135_write_register(ViPipe, 0x0238, 0x01);
+-	imx135_write_register(ViPipe, 0x0239, 0x04);
+-	imx135_write_register(ViPipe, 0x023B, 0x00);
+-	imx135_write_register(ViPipe, 0x023C, 0x01);
+-	imx135_write_register(ViPipe, 0x33B0, 0x04);
+-	imx135_write_register(ViPipe, 0x33B1, 0x00);
+-	imx135_write_register(ViPipe, 0x33B3, 0x00);
+-	imx135_write_register(ViPipe, 0x33B4, 0x01);
+-	imx135_write_register(ViPipe, 0x3800, 0x00);
+-	imx135_write_register(ViPipe, 0x3A43, 0x01);
+-	imx135_write_register(ViPipe, 0x380A, 0x01);
+-	imx135_write_register(ViPipe, 0x380B, 0x01);
+-	imx135_write_register(ViPipe, 0x4103, 0x01);
++	static const struct {
++		CVI_U16 addr;
++		CVI_U8 data;
++	} init_regs[] = {
++		{0x0100, 0x00},
++		{0x0101, 0x00},
++		{0x0105, 0x01},
++		{0x0110, 0x00},
++		{0x0220, 0x01},
++		{0x3302, 0x11},
++		{0x3833, 0x20},
++		{0x3893, 0x00},
++		{0x3906, 0x08},
++		{0x3907, 0x01},
++		{0x391B, 0x01},
++		{0x3C09, 0x01},
++		{0x600A, 0x00},
++		{0x3008, 0xB0},
++		{0x320A, 0x01},
++		{0x320D, 0x10},
++		{0x3216, 0x2E},
++		{0x322C, 0x02},
++		{0x3409, 0x0C},
++		{0x340C, 0x2D},
++		{0x3411, 0x39},
++		{0x3414, 0x1E},
++		{0x3427, 0x04},
++		{0x3480, 0x1E},
++		{0x3484, 0x1E},
++		{0x3488, 0x1E},
++		{0x348C, 0x1E},
++		{0x3490, 0x1E},
++		{0x3494, 0x1E},
++		{0x3511, 0x8F},
++		{0x364F, 0x2D},
++		{0x011E, 0x18},
++		{0x011F, 0x00},
++		{0x0301, 0x05},
++		{0x0303, 0x01},
++		{0x0304, 0x01},
++		{0x0305, 0x0C},
++		{0x0307, 0x4F},
++		{0x0309, 0x05},
++		{0x030B, 0x01},
++		{0x030C, 0x01},
++		{0x030D, 0xB8},
++		{0x030E, 0x01},
++		{0x3A06, 0x11},
++		{0x0108, 0x03},
++		{0x0112, 0x0A},
++		{0x0113, 0x0A},
++		{0x0381, 0x01},
++		{0x0383, 0x01},
++		{0x0385, 0x01},
++		{0x0387, 0x01},
++		{0x0390, 0x00},
++		{0x0391, 0x11},
++		{0x0392, 0x00},
++		{0x0401, 0x00},
++		{0x0404, 0x00},
++		{0x0405, 0x10},
++		{0x4082, 0x01},
++		{0x4083, 0x01},
++		{0x7006, 0x04},
++		{0x0700, 0x00},
++		{0x3A63, 0x00},
++		{0x4100, 0xF8},
++		{0x4203, 0xFF},
++		{0x4344, 0x00},
++		{0x441C, 0x01},
++		{0x0340, 0x0C},
++		{0x0341, 0x06},
++		{0x0342, 0x11},
++		{0x0343, 0xDC},
++		{0x0344, 0x00},
++		{0x0345, 0xB4},
++		{0x0346, 0x01},
++		{0x0347, 0xDC},
++		{0x0348, 0x0F},
++		{0x0349, 0xBB},
++		{0x034A, 0x0A},
++		{0x034B, 0x53},
++		{0x034C, 0x0F},
++		{0x034D, 0x08},
++		{0x034E, 0x08},
++		{0x034F, 0x78},
++		{0x0350, 0x00},
++		{0x0351, 0x00},
++		{0x0352, 0x00},
++		{0x0353, 0x00},
++		{0x0354, 0x0F},
++		{0x0355, 0x08},
++		{0x0356, 0x08},
++		{0x0357, 0x78},
++		{0x301D, 0x30},
++		{0x3310, 0x10},
++		{0x3311, 0x70},
++		{0x3312, 0x0C},
++		{0x3313, 0x30},
++		{0x3314, 0x00},
++		{0x331C, 0x01},
++		{0x331D, 0x68},
++		{0x4084, 0x00},
++		{0x4085, 0x00},
++		{0x4086, 0x00},
++		{0x4087, 0x00},
++		{0x4400, 0x00},
++		{0x0830, 0x87},
++		{0x0831, 0x3F},
++		{0x0832, 0x67},
++		{0x0833, 0x3F},
++		{0x0834, 0x3F},
++		{0x0835, 0x4F},
++		{0x0836, 0xDF},
++		{0x0837, 0x47},
++		{0x0839, 0x1F},
++		{0x083A, 0x17},
++		{0x083B, 0x02},
++		{0x0202, 0x09},
++		{0x0203, 0xC0},
++		{0x0205, 0x00},
++		{0x020E, 0x01},
++		{0x020F, 0x00},
++		{0x0210, 0x01},
++		{0x0211, 0x00},
++		{0x0212, 0x01},
++		{0x0213, 0x00},
++		{0x0214, 0x01},
++		{0x0215, 0x00},
++		{0x0230, 0x00},
++		{0x0231, 0x00},
++		{0x0233, 0x00},
++		{0x0234, 0x00},
++		{0x0235, 0x40},
++		{0x0238, 0x01},
++		{0x0239, 0x04},
++		{0x023B, 0x00},
++		{0x023C, 0x01},
++		{0x33B0, 0x04},
++		{0x33B1, 0x00},
++		{0x33B3, 0x00},
++		{0x33B4, 0x01},
++		{0x3800, 0x00},
++		{0x3A43, 0x01},
++		{0x380A, 0x01},
++		{0x380B, 0x01},
++		{0x4103, 0x01},
++	};
++	CVI_U32 index;
++	int failures = 0;
++
++	for (index = 0; index < sizeof(init_regs) / sizeof(init_regs[0]); index++) {
++		if (imx135_init_write(ViPipe, init_regs[index].addr, init_regs[index].data) != CVI_SUCCESS)
++			failures++;
++	}
++	if (failures != 0) {
++		CVI_TRACE_SNS(CVI_DBG_ERR,
++			"IMX135 8M25 init failed: pipe=%d table writes failed=%d/%u, stream not started\n",
++			ViPipe, failures, index);
++		return CVI_FAILURE;
++	}
++
+ 	delay_ms(4);
+-	imx135_write_register(ViPipe, 0x0100, 0x01);
++	if (imx135_init_write(ViPipe, 0x0100, 0x01) != CVI_SUCCESS)
++		return CVI_FAILURE;
+ 
+-	imx135_default_reg_init(ViPipe);
++	failures = imx135_default_reg_init(ViPipe);
++	if (failures != 0) {
++		CVI_TRACE_SNS(CVI_DBG_ERR, "IMX135 init failed: pipe=%d default writes failed=%d\n",
++			ViPipe, failures);
++		imx135_init_write(ViPipe, 0x0100, 0x00);
++		return CVI_FAILURE;
++	}
+ 
+-	printf("ViPipe:%d,===IMX135 8M 25fps 10bit LINEAR Init OK!===\n", ViPipe);
++	printf("ViPipe:%d,===IMX135 8M 25fps 10bit LINEAR Init OK!=== (I2C writes checked)\n", ViPipe);
++	return CVI_SUCCESS;
+ }

@@ -1,0 +1,16 @@
+From: mayi <3363523343@qq.com>
+Date: Sat, 26 Dec 2026 12:12:00 +0800
+Subject: [PATCH] panel: set BJX2416F0 register C7 during PT100 initialization
+
+diff --git a/components/cvi_mmf_sdk/cvi_panel/dsi_bjx2416f0.h b/components/cvi_mmf_sdk/cvi_panel/dsi_bjx2416f0.h
+index 31df8a98f993e29e16f9fb3c4078a0d339cf8e1d..72d28ad8d4e75779e17e87470031cc98280fe43e 100644
+--- a/components/cvi_mmf_sdk/cvi_panel/dsi_bjx2416f0.h
++++ b/components/cvi_mmf_sdk/cvi_panel/dsi_bjx2416f0.h
+@@ -55,6 +55,7 @@ struct dsc_instr dsi_init_cmds_bjx2416f0[] = {
+ 	{.delay = 0, .data_type = 0x29, .size = 3, .data = (CVI_U8[]){ 0xC0, 0x4F, 0x00 } },
+ 	{.delay = 0, .data_type = 0x29, .size = 3, .data = (CVI_U8[]){ 0xC1, 0x10, 0x0C } },
+ 	{.delay = 0, .data_type = 0x29, .size = 3, .data = (CVI_U8[]){ 0xC2, 0x01, 0x14 } },
++	{.delay = 0, .data_type = 0x15, .size = 2, .data = (CVI_U8[]){ 0xC7, 0x04 } },
+ 	{.delay = 0, .data_type = 0x15, .size = 2, .data = (CVI_U8[]){ 0xCC, 0x10 } },
+ 	{.delay = 0, .data_type = 0x29, .size = 17, .data = (CVI_U8[]){
+ 		0xB0, 0x00, 0x0B, 0x13, 0x0D, 0x10, 0x07, 0x02, 0x08, 0x07, 0x1F,

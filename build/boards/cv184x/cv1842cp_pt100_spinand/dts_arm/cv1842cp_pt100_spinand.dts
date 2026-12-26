@@ -230,7 +230,6 @@
 		latch-gpios = <&porta 30 GPIO_ACTIVE_HIGH>;
 		en1-gpios = <&porte 8 GPIO_ACTIVE_HIGH>;
 		en2-gpios = <&portb 27 GPIO_ACTIVE_HIGH>;
-		tco-gpios = <&porta 19 GPIO_ACTIVE_HIGH>;
 		hv-gpios = <&pt100_mcu 3 GPIO_ACTIVE_HIGH>;
 	};
 };
@@ -247,7 +246,7 @@
 
 // SD 烧录时显示logo使用
 &{/vo}{
-	reset-gpio = <&porta 15 GPIO_ACTIVE_LOW>; // 屏幕reset
+	/delete-property/ reset-gpio;
 	pwm-gpio = <&porta 18 GPIO_ACTIVE_HIGH>; // 背光控制，保持兼容，名字用pwm，但实际是GPIO控制
 	/* FMUX_GPIO_REG function_sel */
 	backlight-pinmux = <0x03001068 0x3>;	// JTAG_CPU_TCK/PWM[6]/XGPIOA[18]

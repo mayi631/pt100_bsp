@@ -12,7 +12,7 @@
 | `ramdisk/rootfs/overlay/cv1842cp_pt100_spinand/` | 模块加载顺序、USB 角色脚本及共享 MCU USB 辅助程序 |
 | 独立的 `sophcam` 仓库 | 应用管理 API、图像打印模块、测试入口及其文档，不属于 BSP 补丁 |
 
-0058 生成 `pt100_mcu.ko` 和 `pt100_head.ko` 两个模块。前者统一管理 I²C0 地址 `0x1c` 的共享 MCU，后者控制 Q576 打印头；不把共享 MCU 的整个 I²C 适配器长期锁住。应用使用 ioctl，不直接接管打印头 GPIO/SPI 或共享 MCU 寄存器。
+0058 生成 `pt100_mcu.ko`、`pt100_encoder.ko` 和 `pt100_head.ko`。三个模块分别管理 I²C0 地址 `0x1c` 的共享 MCU、AB 相编码器中断计数和 Q576 打印头。应用使用 ioctl，不直接接管打印头 GPIO/SPI 或共享 MCU 寄存器。
 
 ## 应用与构建
 
@@ -33,14 +33,13 @@ build_all
 
 `sync.sh` 只同步已有的 `build`、`ramdisk`、`cvi_alios` 板级目录，不能替代 SDK 源码补丁。应用构建和主机测试均从 `osdrv/interdrv/pt100_head/include/` 引用匹配的 ioctl 定义。
 
-固件需要配套更新 U-Boot、设备树、模块和应用，不能仅复制测试程序。模块顺序为 `pt100_mcu` → `pt100_head` → `hyn_ts`。MCU 绑定后，USB 角色控制通过共享驱动接口访问，不能继续用旧脚本直接写已被占用的 I²C 地址。
+固件需要配套更新 U-Boot、设备树、模块和应用，不能仅复制测试程序。`print_test` 分支配套使用 `sophcam` 的同名分支。应用安装时将校验过的 `pt100-encoder-v9.ko` 和 `pt100-head-v9.ko` 放到 `/mnt/data/`。`loadsystemko.sh` 在加载 `pt100_mcu` 后校验这两个文件，先加载编码器，再以 `balance_hv_sides=1 display_irq=53` 加载打印头，之后加载 `hyn_ts`。回退到系统打印头模块不代表 V9 相册打印可用。MCU 绑定后，USB 角色控制通过共享驱动接口访问，不能继续用旧脚本直接写已被占用的 I²C 地址。
 
 ## 审查边界
 
 - 0058 为完整驱动补丁，0059 为独立的触摸 GPIO 兼容补丁；均保留 `From`、`Date`、`Subject` 邮件头，供 `scripts/repos` 识别。
-- LATCH脉宽、帧内频率配置及EN1 5µs支持直接维护在0058中，不另加时序增量补丁；应用默认配置为5µs/6kHz，HV仍默认关闭。
+- LATCH 脉宽、帧内频率配置及 EN1 5 µs 支持直接维护在 0058 中；相册打印配置见 `sophcam/applications/dashcam/resource/album-print-head.conf`。
 - 板级设备树、U-Boot 和 rootfs overlay 单独审查，不混入 SDK 驱动补丁；应用侧改动在 `sophcam` 仓库审查。
-- 本次只调整源码归属、补丁封装、编译路径和说明，不改变驱动 C/H 内容及已验证的 Home CMY 192 孔测试。
-- 补丁验证与主机测试不能代替烧录后的逻辑分析仪、电压、温度和 USB/触摸联合验收。默认不自动开启 HV，也不在持久加载脚本中关闭温度保护。
+- 补丁验证与主机测试不能代替烧录后的逻辑分析仪、电压、温度和 USB/触摸联合验收。默认不自动开启 HV。
 
-应用 API 与板端测试说明见相邻 `sophcam/docs/pt100_head_api.md`；图像打印接口见 `sophcam/docs/pt100_headprint_api.md`。
+相册 OK 键打印流程和测试说明见相邻 `sophcam/docs/pt100_album_unidirectional_ltr.md`。

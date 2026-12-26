@@ -1,0 +1,100 @@
+From: mayi <3363523343@qq.com>
+Date: Sat, 26 Dec 2026 12:11:59 +0800
+Subject: [PATCH] mtd: support PT100 SPI NAND variants in Linux
+
+diff --git a/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c b/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c
+index 638f87a015a23278b766dc71b3310f7c5c56b7b6..2d641bd692d90cd5fc86cc9eba24f64ed7c6bd6e 100644
+--- a/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c
++++ b/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c
+@@ -675,6 +675,73 @@ struct cvsnfc_chip_info nand_flash_cvitek_supported_ids[] = {
+ 		.flags = 0
+ 	},
+ 
++	{
++		{	.name = "GD5F1GQ4xExxH",
++			.id = {0xc8, 0xd9},
++			.pagesize = SZ_2K,
++			.chipsize = SZ_128,
++			.erasesize = SZ_128K,
++			.options = 0,
++			.id_len = 2,
++			.oobsize = SZ_64,
++			{ .strength_ds = 4, .step_ds = SZ_512 },
++		},
++		{ .ecc_sr_addr = 0xc0, .ecc_mbf_addr = 0xf0,
++			.read_ecc_opcode = 0, .ecc_bits = 2,
++			.ecc_bit_shift = 4, .uncorr_val = 0x2,
++			.remap = ECC_GD_4bit_remap },
++		.driver = &spi_nand_driver_gd,
++		{ .start = 0, .length = 0, .locked = 0 },
++		.flags = 0
++	},
++	{
++		{	.name = "GD5F1GQ4U",
++			.id = {0xc8, 0xa1, 0x48},
++			.pagesize = SZ_2K, .chipsize = SZ_128,
++			.erasesize = SZ_128K, .options = 0, .id_len = 3,
++			.oobsize = SZ_128,
++			{ .strength_ds = 4, .step_ds = SZ_512 },
++		},
++		{ .ecc_sr_addr = 0xc0, .ecc_mbf_addr = 0xf0,
++			.read_ecc_opcode = 0, .ecc_bits = 2,
++			.ecc_bit_shift = 4, .uncorr_val = 0x2,
++			.remap = ECC_GD_4bit_remap },
++		.driver = &spi_nand_driver_gd,
++		{ .start = 0, .length = 0, .locked = 0 },
++		.flags = 0
++	},
++	{
++		{	.name = "GD5F1GQ4U",
++			.id = {0xc8, 0xb1, 0x48},
++			.pagesize = SZ_2K, .chipsize = SZ_128,
++			.erasesize = SZ_128K, .options = 0, .id_len = 3,
++			.oobsize = SZ_128,
++			{ .strength_ds = 4, .step_ds = SZ_512 },
++		},
++		{ .ecc_sr_addr = 0xc0, .ecc_mbf_addr = 0xf0,
++			.read_ecc_opcode = 0, .ecc_bits = 2,
++			.ecc_bit_shift = 4, .uncorr_val = 0x2,
++			.remap = ECC_GD_4bit_remap },
++		.driver = &spi_nand_driver_gd,
++		{ .start = 0, .length = 0, .locked = 0 },
++		.flags = 0
++	},
++	{
++		{	.name = "GD5F1GQ4U",
++			.id = {0xc8, 0xc1},
++			.pagesize = SZ_2K, .chipsize = SZ_128,
++			.erasesize = SZ_128K, .options = 0, .id_len = 2,
++			.oobsize = SZ_128,
++			{ .strength_ds = 4, .step_ds = SZ_512 },
++		},
++		{ .ecc_sr_addr = 0xc0, .ecc_mbf_addr = 0xf0,
++			.read_ecc_opcode = 0, .ecc_bits = 2,
++			.ecc_bit_shift = 4, .uncorr_val = 0x2,
++			.remap = ECC_GD_4bit_remap },
++		.driver = &spi_nand_driver_gd,
++		{ .start = 0, .length = 0, .locked = 0 },
++		.flags = 0
++	},
+ 	{
+ 		{	.name = "GD5F2GQ4UAYIG",
+ 			.id = {0xc8, 0xf2},
+@@ -1328,10 +1395,10 @@ struct cvsnfc_chip_info nand_flash_cvitek_supported_ids[] = {
+ 	},
+ 
+ 	{
+-		{	.name = "TC58CVG1S3HxAI",
++		{	.name = "TC58CVG1S3HRAIG",
+ 			.id = {0x98, 0xcb},
+ 			.pagesize = SZ_2K,
+-			.chipsize = SZ_128,
++			.chipsize = SZ_256,
+ 			.erasesize = SZ_128K,
+ 			.options = 0,
+ 			.id_len = 2,
+@@ -2207,4 +2274,3 @@ int cvsnfc_scan_nand(struct cvsnfc_host *host)
+ 	pr_info("can not scan spi nand!\n");
+ 	return -1;
+ }
+-

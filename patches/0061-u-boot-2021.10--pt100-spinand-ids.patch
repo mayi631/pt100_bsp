@@ -1,0 +1,122 @@
+From: mayi <3363523343@qq.com>
+Date: Sat, 26 Dec 2026 12:12:00 +0800
+Subject: [PATCH] mtd: support PT100 SPI NAND variants in U-Boot
+
+diff --git a/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c b/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c
+index 53a4b72476921b2924d5baa34371922146bc7523..a1e784dc391458909a76770fb1524b4907dde968 100644
+--- a/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c
++++ b/drivers/mtd/nand/raw/cvitek/cvsnfc_spi_ids.c
+@@ -434,6 +434,100 @@ struct cvsnfc_chip_info cvsnfc_spi_nand_flash_table[] = {
+ 		.xtal_switch = 1,
+ 	},
+ 
++	/* GD5F1GQ4U compatible IDs */
++	{
++		.name      = "GD5F1GQ4xExxH",
++		.id        = {0xc8, 0xd9},
++		.id_len    = 2,
++		.chipsize  = _128M,
++		.erasesize = _128K,
++		.pagesize  = _2K,
++		.oobsize   = 64,
++		.badblock_pos = BBP_FIRST_PAGE,
++		.driver    = &spi_nand_driver_gd,
++		.flags = FLAGS_SET_QE_BIT | FLAGS_ENABLE_X2_BIT | FLAGS_ENABLE_X4_BIT,
++		.ecc_en_feature_offset = 0xb0,
++		.ecc_en_mask = 1 << 4,
++		.ecc_status_offset = 0xc0,
++		.ecc_status_mask = 0x30,
++		.ecc_status_shift = 4,
++		.ecc_status_uncorr_val = 0x2,
++		.sck_l = 1,
++		.sck_h = 1,
++		.max_freq = SPI_NAND_FREQ_62MHz,
++		.sample_param = 0x40001000,
++		.xtal_switch = 1,
++	},
++	{
++		.name      = "GD5F1GQ4U",
++		.id        = {0xc8, 0xa1, 0x48},
++		.id_len    = 3,
++		.chipsize  = _128M,
++		.erasesize = _128K,
++		.pagesize  = _2K,
++		.oobsize   = 128,
++		.badblock_pos = BBP_FIRST_PAGE,
++		.driver    = &spi_nand_driver_gd,
++		.flags = FLAGS_SET_QE_BIT | FLAGS_ENABLE_X2_BIT | FLAGS_ENABLE_X4_BIT,
++		.ecc_en_feature_offset = 0xb0,
++		.ecc_en_mask = 1 << 4,
++		.ecc_status_offset = 0xc0,
++		.ecc_status_mask = 0x30,
++		.ecc_status_shift = 4,
++		.ecc_status_uncorr_val = 0x2,
++		.sck_l = 1,
++		.sck_h = 1,
++		.max_freq = SPI_NAND_FREQ_62MHz,
++		.sample_param = 0x40001000,
++		.xtal_switch = 1,
++	},
++	{
++		.name      = "GD5F1GQ4U",
++		.id        = {0xc8, 0xb1, 0x48},
++		.id_len    = 3,
++		.chipsize  = _128M,
++		.erasesize = _128K,
++		.pagesize  = _2K,
++		.oobsize   = 128,
++		.badblock_pos = BBP_FIRST_PAGE,
++		.driver    = &spi_nand_driver_gd,
++		.flags = FLAGS_SET_QE_BIT | FLAGS_ENABLE_X2_BIT | FLAGS_ENABLE_X4_BIT,
++		.ecc_en_feature_offset = 0xb0,
++		.ecc_en_mask = 1 << 4,
++		.ecc_status_offset = 0xc0,
++		.ecc_status_mask = 0x30,
++		.ecc_status_shift = 4,
++		.ecc_status_uncorr_val = 0x2,
++		.sck_l = 1,
++		.sck_h = 1,
++		.max_freq = SPI_NAND_FREQ_62MHz,
++		.sample_param = 0x40001000,
++		.xtal_switch = 1,
++	},
++	{
++		.name      = "GD5F1GQ4U",
++		.id        = {0xc8, 0xc1},
++		.id_len    = 2,
++		.chipsize  = _128M,
++		.erasesize = _128K,
++		.pagesize  = _2K,
++		.oobsize   = 128,
++		.badblock_pos = BBP_FIRST_PAGE,
++		.driver    = &spi_nand_driver_gd,
++		.flags = FLAGS_SET_QE_BIT | FLAGS_ENABLE_X2_BIT | FLAGS_ENABLE_X4_BIT,
++		.ecc_en_feature_offset = 0xb0,
++		.ecc_en_mask = 1 << 4,
++		.ecc_status_offset = 0xc0,
++		.ecc_status_mask = 0x30,
++		.ecc_status_shift = 4,
++		.ecc_status_uncorr_val = 0x2,
++		.sck_l = 1,
++		.sck_h = 1,
++		.max_freq = SPI_NAND_FREQ_62MHz,
++		.sample_param = 0x40001000,
++		.xtal_switch = 1,
++	},
++
+ 	/* GD 5F2GQ4UAYIG 2Gbit */
+ 	{
+ 		.name      = "GD5F2GQ4UAYIG",
+@@ -1336,10 +1430,10 @@ struct cvsnfc_chip_info cvsnfc_spi_nand_flash_table[] = {
+ 		.xtal_switch = 1,
+ 	},
+ 
+-	/* TOSHIBA TC58CVG1S3HxAIx 2Gbit */
++	/* KIOXIA TC58CVG1S3HRAIG 2Gbit */
+ 	{
+ 
+-		.name      = "TC58CVG1S3HxAIx",
++		.name      = "TC58CVG1S3HRAIG",
+ 		.id        = {0x98, 0xcb},
+ 		.id_len    = 2,
+ 		.chipsize  = _256M,

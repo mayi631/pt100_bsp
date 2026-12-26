@@ -29,7 +29,6 @@ int cvi_board_init(void)
 
         /* 4G */
         PINMUX_CONFIG(PWR_WAKEUP0, PWR_GPIO_6);         /* power source */
-        PINMUX_CONFIG(SPK_EN, XGPIOA_15);               /* 4G_RESET_N */
 
         /* tp */
         PINMUX_CONFIG(IIC0_SCL, CV_SCL0__CR_4WTDI);
@@ -48,17 +47,26 @@ int cvi_board_init(void)
         // PINMUX_CONFIG(UART0_RX, XGPIOA_17);
         // PINMUX_CONFIG(UART0_TX, XGPIOA_16);
 
-        /* panel */
-        PINMUX_CONFIG(SPK_EN, XGPIOA_15); // LCD_RST
+        PINMUX_CONFIG(SPK_EN, XGPIOA_15);
+        PINMUX_CONFIG(SD1_D3, PWR_GPIO_18);
+        PINMUX_CONFIG(SD1_D2, PWR_GPIO_19);
+        PINMUX_CONFIG(SD1_D1, PWR_GPIO_20);
+        PINMUX_CONFIG(SD1_D0, PWR_GPIO_21);
+        mmio_write_32(0x03020004, mmio_read_32(0x03020004) & ~(1U << 15));
+        mmio_write_32(0x05021004, mmio_read_32(0x05021004) & ~(0xfU << 18));
+        mmio_write_32(0x03001908, (mmio_read_32(0x03001908) & ~0xcU) | 0x4U);
+        mmio_write_32(0x05027058, (mmio_read_32(0x05027058) & ~0xcU) | 0x4U);
+        mmio_write_32(0x0502705c, (mmio_read_32(0x0502705c) & ~0xcU) | 0x4U);
+        mmio_write_32(0x05027060, (mmio_read_32(0x05027060) & ~0xcU) | 0x4U);
+        mmio_write_32(0x05027064, (mmio_read_32(0x05027064) & ~0xcU) | 0x4U);
 
         mmio_write_32(0x03020000, mmio_read_32(0x03020000) & ~(1U << 30));
-        mmio_write_32(0x03020004, (mmio_read_32(0x03020004) | (1U << 30)) & ~(1U << 19));
+        mmio_write_32(0x03020004, mmio_read_32(0x03020004) | (1U << 30));
         mmio_write_32(0x03021000, mmio_read_32(0x03021000) & ~(1U << 27));
         mmio_write_32(0x03021004, mmio_read_32(0x03021004) | (1U << 27));
         mmio_write_32(0x05021000, mmio_read_32(0x05021000) & ~(1U << 8));
         mmio_write_32(0x05021004, mmio_read_32(0x05021004) | (1U << 8));
         PINMUX_CONFIG(PWR_BUTTON1, PWR_GPIO_8);
-        PINMUX_CONFIG(JTAG_CPU_TMS, XGPIOA_19);
         PINMUX_CONFIG(SD1_CLK, SPI2_SCK);
         PINMUX_CONFIG(SD1_CMD, SPI2_SDO);
 
